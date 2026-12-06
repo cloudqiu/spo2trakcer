@@ -1,0 +1,197 @@
+{
+  "formatVersion": 1,
+  "database": {
+    "version": 1,
+    "identityHash": "3b4a0c3dd883d94f00cd0927fc1504a1",
+    "entities": [
+      {
+        "tableName": "reading_revisions",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`reading_id` TEXT NOT NULL, `revision` INTEGER NOT NULL, `subject_id` TEXT NOT NULL, `tracking_epoch_day` INTEGER NOT NULL, `checkpoint_id` TEXT NOT NULL, `spo2_tenths_percent` INTEGER NOT NULL, `heart_rate_bpm` INTEGER NOT NULL, `measured_at` TEXT NOT NULL, `entered_time_zone` TEXT NOT NULL, `entered_offset_minutes` INTEGER NOT NULL, PRIMARY KEY(`reading_id`, `revision`))",
+        "fields": [
+          {
+            "fieldPath": "readingId",
+            "columnName": "reading_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "revision",
+            "columnName": "revision",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "subjectId",
+            "columnName": "subject_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "trackingEpochDay",
+            "columnName": "tracking_epoch_day",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "checkpointId",
+            "columnName": "checkpoint_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "spo2TenthsPercent",
+            "columnName": "spo2_tenths_percent",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "heartRateBpm",
+            "columnName": "heart_rate_bpm",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "measuredAt",
+            "columnName": "measured_at",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "enteredTimeZone",
+            "columnName": "entered_time_zone",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "enteredOffsetMinutes",
+            "columnName": "entered_offset_minutes",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "reading_id",
+            "revision"
+          ]
+        }
+      },
+      {
+        "tableName": "current_readings",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`subject_id` TEXT NOT NULL, `tracking_epoch_day` INTEGER NOT NULL, `checkpoint_id` TEXT NOT NULL, `reading_id` TEXT NOT NULL, `revision` INTEGER NOT NULL, PRIMARY KEY(`subject_id`, `tracking_epoch_day`, `checkpoint_id`), FOREIGN KEY(`reading_id`, `revision`) REFERENCES `reading_revisions`(`reading_id`, `revision`) ON UPDATE NO ACTION ON DELETE NO ACTION )",
+        "fields": [
+          {
+            "fieldPath": "subjectId",
+            "columnName": "subject_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "trackingEpochDay",
+            "columnName": "tracking_epoch_day",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "checkpointId",
+            "columnName": "checkpoint_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "readingId",
+            "columnName": "reading_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "revision",
+            "columnName": "revision",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "subject_id",
+            "tracking_epoch_day",
+            "checkpoint_id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_current_readings_reading_id_revision",
+            "unique": true,
+            "columnNames": [
+              "reading_id",
+              "revision"
+            ],
+            "orders": [],
+            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_current_readings_reading_id_revision` ON `${TABLE_NAME}` (`reading_id`, `revision`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "reading_revisions",
+            "onDelete": "NO ACTION",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "reading_id",
+              "revision"
+            ],
+            "referencedColumns": [
+              "reading_id",
+              "revision"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "pending_uploads",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`reading_id` TEXT NOT NULL, `revision` INTEGER NOT NULL, PRIMARY KEY(`reading_id`, `revision`), FOREIGN KEY(`reading_id`, `revision`) REFERENCES `reading_revisions`(`reading_id`, `revision`) ON UPDATE NO ACTION ON DELETE NO ACTION )",
+        "fields": [
+          {
+            "fieldPath": "readingId",
+            "columnName": "reading_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "revision",
+            "columnName": "revision",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "reading_id",
+            "revision"
+          ]
+        },
+        "foreignKeys": [
+          {
+            "table": "reading_revisions",
+            "onDelete": "NO ACTION",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "reading_id",
+              "revision"
+            ],
+            "referencedColumns": [
+              "reading_id",
+              "revision"
+            ]
+          }
+        ]
+      }
+    ],
+    "setupQueries": [
+      "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '3b4a0c3dd883d94f00cd0927fc1504a1')"
+    ]
+  }
+}
