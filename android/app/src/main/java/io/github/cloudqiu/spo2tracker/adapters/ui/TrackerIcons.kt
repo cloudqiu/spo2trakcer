@@ -27,6 +27,7 @@ internal object TrackerIcons {
         "Settings",
         "M4 6H20 M4 12H20 M4 18H20 M8 4V8 M16 10V14 M10 16V20",
     )
+    val chevronDown = outline("Chevron down", "M7 10L12 15L17 10")
 }
 
 private fun outline(name: String, path: String): ImageVector =

@@ -21,6 +21,7 @@ import androidx.test.espresso.Espresso.onView
 import androidx.test.espresso.UiController
 import androidx.test.espresso.ViewAction
 import androidx.test.espresso.action.ViewActions.click
+import androidx.test.espresso.matcher.RootMatchers.isDialog
 import androidx.test.espresso.matcher.ViewMatchers.isAssignableFrom
 import androidx.test.espresso.matcher.ViewMatchers.withText
 import io.github.cloudqiu.spo2tracker.adapters.persistence.RoomReadingRepository
@@ -63,7 +64,7 @@ class ReadingEntryTest {
         val today = TodayViewModel(readings, clock) { subject }
         compose.setContent {
             val state = today.state.collectAsStateWithLifecycle().value
-            TrackerApp(state, today::refresh) { checkpoint, date, close ->
+            TrackerApp(state, today::refresh, history = { }) { checkpoint, date, close ->
                 val editor = viewModel<ReadingEditorViewModel>(
                     factory = viewModelFactory {
                         initializer { ReadingEditorViewModel(checkpoint, date, readings, clock) { subject } }
@@ -83,8 +84,8 @@ class ReadingEntryTest {
         compose.onNodeWithTag("reading_spo2").performScrollTo().performTextReplacement("97.5")
         compose.onNodeWithTag("reading_pulse").performScrollTo().performTextReplacement("67")
         compose.onNodeWithTag("reading_measurement_time").performScrollTo().performClick()
-        onView(isAssignableFrom(TimePicker::class.java)).perform(SelectTime(8, 45))
-        onView(withText(android.R.string.ok)).perform(click())
+        onView(isAssignableFrom(TimePicker::class.java)).inRoot(isDialog()).perform(SelectTime(8, 45))
+        onView(withText(android.R.string.ok)).inRoot(isDialog()).perform(click())
         save()
 
         waitForText("97.5%")

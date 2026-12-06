@@ -45,4 +45,16 @@
     <string name="error_load_reading">Couldn’t load this checkpoint.</string>
     <string name="error_stale_reading">This checkpoint changed. Reload it before saving.</string>
     <string name="error_save_reading">Couldn’t save this reading. Try again.</string>
+    <string name="history_local">Readings on this phone</string>
+    <string name="history_checkpoint">Checkpoint</string>
+    <string name="history_range">Date range</string>
+    <string name="history_last_week">Last 7 days</string>
+    <string name="history_last_month">Last 30 days</string>
+    <string name="history_last_quarter">Last 90 days</string>
+    <string name="history_date_span">%1$s – %2$s</string>
+    <string name="history_loading">Loading history…</string>
+    <string name="history_unavailable">Couldn’t load readings from this phone.</string>
+    <string name="history_empty">No readings for this checkpoint in the selected dates.</string>
+    <string name="history_readings">Readings</string>
+    <string name="history_chart_description">%1$s trend. %2$d readings across %3$d days. Exact values are listed below.</string>
 </resources>

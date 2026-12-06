@@ -59,12 +59,14 @@ private enum class Destination(@get:StringRes val title: Int, val icon: ImageVec
 internal fun TrackerApp(
     today: TodayState,
     refreshToday: () -> Unit,
+    history: @Composable () -> Unit,
     editor: @Composable (CheckpointId, LocalDate, () -> Unit) -> Unit,
 ) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentToday by rememberUpdatedState(today)
     val currentRefresh by rememberUpdatedState(refreshToday)
+    val currentHistory by rememberUpdatedState(history)
     val currentEditor by rememberUpdatedState(editor)
     MaterialTheme(colorScheme = if (isSystemInDarkTheme()) DarkColors else LightColors) {
         val colors = MaterialTheme.colorScheme
@@ -112,7 +114,7 @@ internal fun TrackerApp(
                     }
                 }
                 composable(Destination.HISTORY.route) {
-                    TrackerHeader(stringResource(Destination.HISTORY.title))
+                    currentHistory()
                 }
                 composable(Destination.SETTINGS.route) {
                     TrackerHeader(stringResource(Destination.SETTINGS.title))
