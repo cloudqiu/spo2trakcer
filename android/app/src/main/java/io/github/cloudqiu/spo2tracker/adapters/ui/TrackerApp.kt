@@ -42,6 +42,10 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import io.github.cloudqiu.spo2tracker.R
+import io.github.cloudqiu.spo2tracker.domain.CheckpointId
+import java.time.LocalDate
+
+private const val ReadingEditorRoutePattern = "reading/{checkpoint}/{date}"
 
 private enum class Destination(@get:StringRes val title: Int, val icon: ImageVector) {
     TODAY(R.string.tab_today, TrackerIcons.today),
@@ -52,11 +56,16 @@ private enum class Destination(@get:StringRes val title: Int, val icon: ImageVec
 }
 
 @Composable
-internal fun TrackerApp(today: TodayState, refreshToday: () -> Unit) {
+internal fun TrackerApp(
+    today: TodayState,
+    refreshToday: () -> Unit,
+    editor: @Composable (CheckpointId, LocalDate, () -> Unit) -> Unit,
+) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentToday by rememberUpdatedState(today)
     val currentRefresh by rememberUpdatedState(refreshToday)
+    val currentEditor by rememberUpdatedState(editor)
     MaterialTheme(colorScheme = if (isSystemInDarkTheme()) DarkColors else LightColors) {
         val colors = MaterialTheme.colorScheme
         Scaffold(
@@ -64,28 +73,30 @@ internal fun TrackerApp(today: TodayState, refreshToday: () -> Unit) {
             containerColor = colors.background,
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             bottomBar = {
-                NavigationBar(containerColor = colors.surface, tonalElevation = 0.dp) {
-                    Destination.entries.forEach { destination ->
-                        NavigationBarItem(
-                            modifier = Modifier.testTag("tab_${destination.route}"),
-                            selected = (backStackEntry?.destination?.route ?: Destination.TODAY.route) == destination.route,
-                            onClick = {
-                                navController.navigate(destination.route) {
-                                    popUpTo(navController.graph.findStartDestination().id) { saveState = true }
-                                    launchSingleTop = true
-                                    restoreState = true
-                                }
-                            },
-                            icon = { Icon(destination.icon, contentDescription = null) },
-                            label = { Text(stringResource(destination.title)) },
-                            colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = colors.onPrimaryContainer,
-                                selectedTextColor = colors.onSurface,
-                                indicatorColor = colors.primaryContainer,
-                                unselectedIconColor = colors.onSurfaceVariant,
-                                unselectedTextColor = colors.onSurfaceVariant,
-                            ),
-                        )
+                if (backStackEntry?.destination?.route != ReadingEditorRoutePattern) {
+                    NavigationBar(containerColor = colors.surface, tonalElevation = 0.dp) {
+                        Destination.entries.forEach { destination ->
+                            NavigationBarItem(
+                                modifier = Modifier.testTag("tab_${destination.route}"),
+                                selected = (backStackEntry?.destination?.route ?: Destination.TODAY.route) == destination.route,
+                                onClick = {
+                                    navController.navigate(destination.route) {
+                                        popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                                        launchSingleTop = true
+                                        restoreState = true
+                                    }
+                                },
+                                icon = { Icon(destination.icon, contentDescription = null) },
+                                label = { Text(stringResource(destination.title)) },
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = colors.onPrimaryContainer,
+                                    selectedTextColor = colors.onSurface,
+                                    indicatorColor = colors.primaryContainer,
+                                    unselectedIconColor = colors.onSurfaceVariant,
+                                    unselectedTextColor = colors.onSurfaceVariant,
+                                ),
+                            )
+                        }
                     }
                 }
             },
@@ -96,13 +107,23 @@ internal fun TrackerApp(today: TodayState, refreshToday: () -> Unit) {
                         currentRefresh()
                         onPauseOrDispose { }
                     }
-                    TodayScreen(currentToday, currentRefresh)
+                    TodayScreen(currentToday, currentRefresh) { checkpoint, date ->
+                        navController.navigate("reading/${checkpoint.code}/$date") { launchSingleTop = true }
+                    }
                 }
                 composable(Destination.HISTORY.route) {
                     TrackerHeader(stringResource(Destination.HISTORY.title))
                 }
                 composable(Destination.SETTINGS.route) {
                     TrackerHeader(stringResource(Destination.SETTINGS.title))
+                }
+                composable(ReadingEditorRoutePattern) { entry ->
+                    val checkpointCode = entry.arguments?.getString("checkpoint")
+                    val checkpoint = CheckpointId.entries.first { it.code == checkpointCode }
+                    val date = LocalDate.parse(checkNotNull(entry.arguments?.getString("date")))
+                    currentEditor(checkpoint, date) {
+                        if (navController.currentBackStackEntry == entry) navController.popBackStack()
+                    }
                 }
             }
         }

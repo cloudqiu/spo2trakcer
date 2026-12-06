@@ -43,7 +43,7 @@ class TrackerAppTest {
 
     @Test
     fun showsReadingsAndReturnsToTodayFromBothTabs() {
-        compose.setContent { TrackerApp(sample) { } }
+        compose.setContent { TrackerApp(sample, refreshToday = { }) { _, _, _ -> } }
 
         compose.onNodeWithTag("tab_today").assertIsSelected()
         compose.onNodeWithText("1 of 4 checkpoints logged").assertIsDisplayed()
@@ -62,7 +62,7 @@ class TrackerAppTest {
         compose.setContent {
             val density = LocalDensity.current
             CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f)) {
-                TrackerApp(sample) { }
+                TrackerApp(sample, refreshToday = { }) { _, _, _ -> }
             }
         }
 
@@ -78,10 +78,10 @@ class TrackerAppTest {
         val state = mutableStateOf<TodayState>(TodayState.Loading)
         var requests = 0
         compose.setContent {
-            TrackerApp(state.value) {
+            TrackerApp(state.value, refreshToday = {
                 requests++
                 if (requests > 1) state.value = TodayState.Ready(date, emptyMap())
-            }
+            }) { _, _, _ -> }
         }
 
         compose.onNodeWithText("Loading today’s readings…").assertIsDisplayed()

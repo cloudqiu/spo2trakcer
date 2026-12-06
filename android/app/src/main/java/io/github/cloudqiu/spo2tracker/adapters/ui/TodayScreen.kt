@@ -26,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -35,12 +36,13 @@ import io.github.cloudqiu.spo2tracker.domain.ReadingRevision
 import java.text.NumberFormat
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
+import java.time.LocalDate
 
 @Composable
-internal fun TodayScreen(state: TodayState, retry: () -> Unit) {
+internal fun TodayScreen(state: TodayState, retry: () -> Unit, openReading: (CheckpointId, LocalDate) -> Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         when (state) {
-            is TodayState.Ready -> DailyCheckpoints(state)
+            is TodayState.Ready -> DailyCheckpoints(state, openReading)
             TodayState.Loading -> {
                 TrackerHeader(stringResource(R.string.tab_today))
                 Row(
@@ -64,7 +66,7 @@ internal fun TodayScreen(state: TodayState, retry: () -> Unit) {
 }
 
 @Composable
-private fun DailyCheckpoints(state: TodayState.Ready) {
+private fun DailyCheckpoints(state: TodayState.Ready, openReading: (CheckpointId, LocalDate) -> Unit) {
     val locale = LocalConfiguration.current.locales[0]
     val date = DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL).withLocale(locale).format(state.trackingDate)
     val logged = state.readings.size
@@ -80,18 +82,26 @@ private fun DailyCheckpoints(state: TodayState.Ready) {
         verticalArrangement = Arrangement.spacedBy(9.dp),
     ) {
         CheckpointId.entries.forEach { checkpoint ->
-            CheckpointRow(checkpoint, state.readings[checkpoint], highlighted = checkpoint == next)
+            CheckpointRow(checkpoint, state.readings[checkpoint], highlighted = checkpoint == next) {
+                openReading(checkpoint, state.trackingDate)
+            }
         }
     }
 }
 
 @Composable
-private fun CheckpointRow(checkpoint: CheckpointId, reading: ReadingRevision?, highlighted: Boolean) {
+private fun CheckpointRow(
+    checkpoint: CheckpointId,
+    reading: ReadingRevision?,
+    highlighted: Boolean,
+    openReading: () -> Unit,
+) {
     val label = CheckpointPresentation.entries.first { it.id == checkpoint }
     val colors = MaterialTheme.colorScheme
     val stackValues = LocalDensity.current.fontScale >= 1.4f
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        onClick = openReading,
+        modifier = Modifier.fillMaxWidth().testTag("checkpoint_${checkpoint.code}"),
         shape = RoundedCornerShape(16.dp),
         color = if (highlighted) colors.primaryContainer else colors.surface,
         border = BorderStroke(1.dp, colors.outlineVariant),
@@ -138,7 +148,7 @@ private fun CheckpointRow(checkpoint: CheckpointId, reading: ReadingRevision?, h
 private fun CheckpointReadout(reading: ReadingRevision?, alignment: Alignment.Horizontal) {
     if (reading == null) {
         Text(
-            text = stringResource(R.string.checkpoint_not_logged),
+            text = stringResource(R.string.log_reading),
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.primary,
         )
@@ -159,6 +169,10 @@ private fun CheckpointReadout(reading: ReadingRevision?, alignment: Alignment.Ho
         )
     }
 }
+
+@Composable
+internal fun checkpointTitle(checkpoint: CheckpointId): String =
+    stringResource(CheckpointPresentation.entries.first { it.id == checkpoint }.title)
 
 private enum class CheckpointPresentation(
     val id: CheckpointId,
