@@ -1,0 +1,36 @@
+{
+  "checkpoint_id": "movement",
+  "days": [
+    {
+      "tracking_date": "2026-12-03",
+      "outcome": {
+        "status": "accepted",
+        "source": "device",
+        "measurement": {
+          "spo2_percent": 98,
+          "heart_rate_bpm": 86,
+          "measured_at": "2026-12-03T08:29:00Z",
+          "entered_time_zone": "Asia/Shanghai",
+          "entered_offset_minutes": 480
+        }
+      }
+    },
+    { "tracking_date": "2026-12-04", "outcome": { "status": "missing" } },
+    { "tracking_date": "2026-12-05", "outcome": { "status": "discarded" } },
+    { "tracking_date": "2026-12-06", "outcome": { "status": "needs_review" } },
+    {
+      "tracking_date": "2026-12-07",
+      "outcome": {
+        "status": "accepted",
+        "source": "manual",
+        "measurement": {
+          "spo2_percent": 97,
+          "heart_rate_bpm": 89,
+          "measured_at": "2026-12-07T08:35:00Z",
+          "entered_time_zone": "Asia/Shanghai",
+          "entered_offset_minutes": 480
+        }
+      }
+    }
+  ]
+}

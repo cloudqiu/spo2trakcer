@@ -1,0 +1,45 @@
+{
+  "current_request": {
+    "readings": [
+      {
+        "reading_id": "30000000-0000-4000-8000-000000000002",
+        "revision": 2,
+        "tracking_date": "2026-12-06",
+        "checkpoint_id": "morning_quiet",
+        "measurement": {
+          "spo2_percent": 98,
+          "heart_rate_bpm": 67,
+          "measured_at": "2026-12-05T23:16:00Z",
+          "entered_time_zone": "Asia/Shanghai",
+          "entered_offset_minutes": 480
+        }
+      }
+    ]
+  },
+  "late_request": {
+    "readings": [
+      {
+        "reading_id": "30000000-0000-4000-8000-000000000002",
+        "revision": 1,
+        "tracking_date": "2026-12-06",
+        "checkpoint_id": "morning_quiet",
+        "measurement": {
+          "spo2_percent": 98,
+          "heart_rate_bpm": 76,
+          "measured_at": "2026-12-05T23:16:00Z",
+          "entered_time_zone": "Asia/Shanghai",
+          "entered_offset_minutes": 480
+        }
+      }
+    ]
+  },
+  "late_response": {
+    "receipts": [
+      {
+        "reading_id": "30000000-0000-4000-8000-000000000002",
+        "revision": 1,
+        "status": "superseded"
+      }
+    ]
+  }
+}

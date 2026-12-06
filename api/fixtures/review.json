@@ -1,0 +1,100 @@
+{
+  "list": {
+    "conflicts": [
+      {
+        "checkpoint_record_id": "40000000-0000-4000-8000-000000000001",
+        "tracking_date": "2026-12-06",
+        "checkpoint_id": "movement",
+        "candidate_count": 2
+      }
+    ]
+  },
+  "checkpoint": {
+    "checkpoint_record_id": "40000000-0000-4000-8000-000000000001",
+    "tracking_date": "2026-12-06",
+    "checkpoint_id": "movement",
+    "review_version": "example-review-2",
+    "candidates": [
+      {
+        "candidate_id": "50000000-0000-4000-8000-000000000001",
+        "device_id": "20000000-0000-4000-8000-000000000001",
+        "device_label": "Caregiver phone A",
+        "reading_id": "30000000-0000-4000-8000-000000000003",
+        "revision": 1,
+        "measurement": {
+          "spo2_percent": 97,
+          "heart_rate_bpm": 88,
+          "measured_at": "2026-12-06T08:30:00Z",
+          "entered_time_zone": "Asia/Shanghai",
+          "entered_offset_minutes": 480
+        }
+      },
+      {
+        "candidate_id": "50000000-0000-4000-8000-000000000002",
+        "device_id": "20000000-0000-4000-8000-000000000002",
+        "device_label": "Caregiver phone B",
+        "reading_id": "30000000-0000-4000-8000-000000000004",
+        "revision": 1,
+        "measurement": {
+          "spo2_percent": 98,
+          "heart_rate_bpm": 84,
+          "measured_at": "2026-12-06T08:35:00Z",
+          "entered_time_zone": "Asia/Shanghai",
+          "entered_offset_minutes": 480
+        }
+      }
+    ],
+    "outcome": { "status": "needs_review" },
+    "decisions": []
+  },
+  "requests": {
+    "keep": {
+      "expected_review_version": "example-review-2",
+      "selection": {
+        "action": "keep_candidate",
+        "candidate_id": "50000000-0000-4000-8000-000000000001"
+      }
+    },
+    "discard": {
+      "expected_review_version": "example-review-2",
+      "selection": { "action": "discard_all" }
+    },
+    "replacement": {
+      "expected_review_version": "example-review-2",
+      "selection": {
+        "action": "enter_replacement",
+        "measurement": {
+          "spo2_percent": 98,
+          "heart_rate_bpm": 86,
+          "measured_at": "2026-12-06T08:32:00Z",
+          "entered_time_zone": "Asia/Shanghai",
+          "entered_offset_minutes": 480
+        }
+      }
+    }
+  },
+  "intervening_upload": {
+    "readings": [
+      {
+        "reading_id": "30000000-0000-4000-8000-000000000004",
+        "revision": 2,
+        "tracking_date": "2026-12-06",
+        "checkpoint_id": "movement",
+        "measurement": {
+          "spo2_percent": 98,
+          "heart_rate_bpm": 85,
+          "measured_at": "2026-12-06T08:35:00Z",
+          "entered_time_zone": "Asia/Shanghai",
+          "entered_offset_minutes": 480
+        }
+      }
+    ]
+  },
+  "stale_response": {
+    "type": "urn:spo2tracker:problem:stale-review",
+    "title": "Checkpoint changed",
+    "status": 409,
+    "code": "stale_review",
+    "detail": "Reload the checkpoint before submitting your decision."
+  }
+}

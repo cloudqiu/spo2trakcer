@@ -10,10 +10,10 @@ Readings are saved on the phone first. When the backend runs on the LAN, the car
 | --- | --- |
 | `android/` | Kotlin and Jetpack Compose app, with Room over SQLite |
 | `backend/` | Rust service, REST API, SQLite migrations, and the review dashboard |
-| `api/` | Versioned REST contract and fixtures shared by Android and Rust |
+| `api/` | [Versioned REST contract and fixtures](api/README.md) shared by Android and Rust |
 | `docs/` | Project documentation, starting with the [v1 domain contract](docs/domain.md) |
 
-The application and API directories will be introduced by their scaffold tickets. Docker Compose configuration will live at the repository root so the backend can be started on demand.
+The Android and backend directories will be introduced by their scaffold tickets. Docker Compose configuration will live at the repository root so the backend can be started on demand.
 
 ## Architecture
 

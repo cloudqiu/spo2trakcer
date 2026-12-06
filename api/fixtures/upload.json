@@ -1,0 +1,37 @@
+{
+  "request": {
+    "readings": [
+      {
+        "reading_id": "30000000-0000-4000-8000-000000000001",
+        "revision": 1,
+        "tracking_date": "2026-12-06",
+        "checkpoint_id": "sleep_time",
+        "measurement": {
+          "spo2_percent": 97.5,
+          "heart_rate_bpm": 67,
+          "measured_at": "2026-12-06T16:20:00Z",
+          "entered_time_zone": "Asia/Shanghai",
+          "entered_offset_minutes": 480
+        }
+      }
+    ]
+  },
+  "first_response": {
+    "receipts": [
+      {
+        "reading_id": "30000000-0000-4000-8000-000000000001",
+        "revision": 1,
+        "status": "stored"
+      }
+    ]
+  },
+  "retry_response": {
+    "receipts": [
+      {
+        "reading_id": "30000000-0000-4000-8000-000000000001",
+        "revision": 1,
+        "status": "duplicate"
+      }
+    ]
+  }
+}

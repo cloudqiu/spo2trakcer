@@ -1,0 +1,520 @@
+openapi: 3.1.1
+info:
+  title: SpO₂ Tracker LAN API
+  version: 1.0.0
+  description: Manual reading upload and operator review for one tracked subject.
+servers:
+  - url: https://{host}:{port}/api/v1
+    description: Use the LAN origin advertised by the backend.
+    variables:
+      host:
+        default: 192.168.1.42
+      port:
+        default: '8443'
+paths:
+  /admin/pairing-codes:
+    post:
+      operationId: createPairingCode
+      summary: Issue a single-use QR payload for the tracked subject
+      security:
+        - adminSession: []
+          csrfToken: []
+      responses:
+        '201':
+          description: A new QR payload. Send Cache-Control no-store.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PairingQr' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /pairing/claims:
+    post:
+      operationId: claimPairingCode
+      summary: Register a phone and issue an upload credential
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PairingClaim' }
+      responses:
+        '201':
+          description: Device registered. Send Cache-Control no-store.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeviceEnrollment' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '409':
+          description: Pairing code invalid, expired, or already claimed.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+  /admin/devices/{device_id}:
+    delete:
+      operationId: revokeDevice
+      summary: Revoke a device credential and retain its reading history
+      security:
+        - adminSession: []
+          csrfToken: []
+      parameters:
+        - name: device_id
+          in: path
+          required: true
+          schema: { $ref: '#/components/schemas/Uuid' }
+      responses:
+        '204':
+          description: Device revoked, including a device already revoked.
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /reading-batches:
+    post:
+      operationId: uploadReadings
+      summary: Upload immutable reading revisions and return durable receipts
+      security:
+        - deviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReadingBatch' }
+      responses:
+        '200':
+          description: Revisions are processed in request order. One receipt per revision is returned after commit.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UploadResult' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '413':
+          description: Upload exceeds the service body-size limit.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /admin/conflicts:
+    get:
+      operationId: listConflicts
+      summary: List checkpoints awaiting review for the tracked subject
+      security:
+        - adminSession: []
+      parameters:
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/Through'
+      responses:
+        '200':
+          description: Conflicts ordered by tracking date then checkpoint order.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConflictList' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /admin/checkpoints/{checkpoint_record_id}:
+    parameters:
+      - $ref: '#/components/parameters/CheckpointRecordId'
+    get:
+      operationId: getCheckpoint
+      summary: Load checkpoint candidates and the operator decision history
+      security:
+        - adminSession: []
+      responses:
+        '200':
+          description: Current checkpoint state and review history.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CheckpointView' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /admin/checkpoints/{checkpoint_record_id}/decisions:
+    parameters:
+      - $ref: '#/components/parameters/CheckpointRecordId'
+    post:
+      operationId: reviewCheckpoint
+      summary: Keep one candidate, discard all, or enter a replacement
+      security:
+        - adminSession: []
+          csrfToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReviewRequest' }
+      responses:
+        '201':
+          description: The durable decision and updated checkpoint state.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CheckpointView' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: The review snapshot changed or the checkpoint has already been resolved.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /admin/trends:
+    get:
+      operationId: getTrend
+      summary: Load daily outcomes for one checkpoint in a date range
+      security:
+        - adminSession: []
+      parameters:
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/Through'
+        - name: checkpoint_id
+          in: query
+          required: true
+          schema: { $ref: '#/components/schemas/CheckpointId' }
+      responses:
+        '200':
+          description: One outcome per day, in ascending tracking-date order.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TrendSeries' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+components:
+  securitySchemes:
+    deviceBearer:
+      type: http
+      scheme: bearer
+      description: Opaque, revocable credential scoped to the paired subject and device.
+    adminSession:
+      type: apiKey
+      in: cookie
+      name: tracker_session
+    csrfToken:
+      type: apiKey
+      in: header
+      name: X-CSRF-Token
+      description: Session-bound token required for operator writes.
+  parameters:
+    From:
+      name: from
+      in: query
+      required: true
+      description: First tracking date, inclusive.
+      schema: { $ref: '#/components/schemas/TrackingDate' }
+    Through:
+      name: through
+      in: query
+      required: true
+      description: Last tracking date, inclusive. The range can include up to 366 dates.
+      schema: { $ref: '#/components/schemas/TrackingDate' }
+    CheckpointRecordId:
+      name: checkpoint_record_id
+      in: path
+      required: true
+      description: Backend UUID for the subject, tracking date, and checkpoint ID.
+      schema: { $ref: '#/components/schemas/Uuid' }
+  responses:
+    BadRequest:
+      description: Invalid request envelope, query, or field values.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Unauthorized:
+      description: Missing, invalid, expired, or revoked credential.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Forbidden:
+      description: Insufficient permissions or invalid operator write token.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    NotFound:
+      description: Resource unavailable to the current operator.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Unavailable:
+      description: Service temporarily unable to commit. Retry uploads with unchanged IDs and values.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+  schemas:
+    Uuid:
+      type: string
+      format: uuid
+    TrackingDate:
+      type: string
+      format: date
+    UtcInstant:
+      type: string
+      format: date-time
+      pattern: 'Z$'
+      description: RFC 3339 timestamp in UTC.
+    TimeZone:
+      type: string
+      minLength: 1
+      maxLength: 100
+      description: IANA time-zone identifier, validated against the time-zone database.
+    CheckpointId:
+      type: string
+      enum: [morning_quiet, lunchtime, movement, sleep_time]
+    ReviewVersion:
+      type: string
+      minLength: 1
+      maxLength: 128
+      description: Opaque snapshot token. Send back exactly as returned.
+    PairingQr:
+      type: object
+      additionalProperties: false
+      required: [version, endpoint, server_key_sha256, pairing_code, expires_at]
+      properties:
+        version: { type: integer, const: 1 }
+        endpoint:
+          type: string
+          format: uri
+          pattern: '^https://[^/?#@]+/api/v1$'
+          description: Current LAN HTTPS API base URL including the port if non-default.
+        server_key_sha256:
+          type: string
+          pattern: '^[A-Za-z0-9_-]{43}$'
+          description: SHA-256 of the TLS leaf public key SPKI, encoded as unpadded base64url.
+        pairing_code: { $ref: '#/components/schemas/PairingCode' }
+        expires_at: { $ref: '#/components/schemas/UtcInstant' }
+    PairingCode:
+      type: string
+      minLength: 22
+      maxLength: 128
+      pattern: '^[A-Za-z0-9_-]+$'
+      description: Short-lived single-use opaque secret.
+    PairingClaim:
+      type: object
+      additionalProperties: false
+      required: [pairing_code, device_label]
+      properties:
+        pairing_code: { $ref: '#/components/schemas/PairingCode' }
+        device_label: { type: string, minLength: 1, maxLength: 80 }
+    DeviceEnrollment:
+      type: object
+      additionalProperties: false
+      required: [subject_id, subject_time_zone, device_id, upload_token]
+      properties:
+        subject_id: { $ref: '#/components/schemas/Uuid' }
+        subject_time_zone: { $ref: '#/components/schemas/TimeZone' }
+        device_id: { $ref: '#/components/schemas/Uuid' }
+        upload_token:
+          type: string
+          minLength: 32
+          description: Opaque bearer credential. Store in protected device storage.
+    Measurement:
+      type: object
+      additionalProperties: false
+      required: [spo2_percent, heart_rate_bpm, measured_at, entered_time_zone, entered_offset_minutes]
+      properties:
+        spo2_percent: { type: number, minimum: 0, maximum: 100, multipleOf: 0.1 }
+        heart_rate_bpm: { type: integer, minimum: 1, maximum: 2147483647 }
+        measured_at: { $ref: '#/components/schemas/UtcInstant' }
+        entered_time_zone: { $ref: '#/components/schemas/TimeZone' }
+        entered_offset_minutes:
+          type: integer
+          minimum: -840
+          maximum: 840
+          description: Local offset east of UTC at the measurement instant.
+    ReadingRevision:
+      type: object
+      additionalProperties: false
+      required: [reading_id, revision, tracking_date, checkpoint_id, measurement]
+      properties:
+        reading_id: { $ref: '#/components/schemas/Uuid' }
+        revision:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+          description: Device-assigned revision counter for this reading.
+        tracking_date: { $ref: '#/components/schemas/TrackingDate' }
+        checkpoint_id: { $ref: '#/components/schemas/CheckpointId' }
+        measurement: { $ref: '#/components/schemas/Measurement' }
+    ReadingBatch:
+      type: object
+      additionalProperties: false
+      required: [readings]
+      properties:
+        readings:
+          type: array
+          minItems: 1
+          maxItems: 100
+          description: Each reading ID and revision pair may occur once in the batch.
+          items: { $ref: '#/components/schemas/ReadingRevision' }
+    UploadResult:
+      type: object
+      additionalProperties: false
+      required: [receipts]
+      properties:
+        receipts:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items: { $ref: '#/components/schemas/UploadReceipt' }
+    UploadReceipt:
+      type: object
+      additionalProperties: false
+      required: [reading_id, revision, status]
+      properties:
+        reading_id: { $ref: '#/components/schemas/Uuid' }
+        revision: { type: integer, minimum: 1, maximum: 2147483647 }
+        status:
+          type: string
+          enum: [stored, duplicate, superseded, rejected]
+        error:
+          type: object
+          additionalProperties: false
+          required: [code, detail]
+          properties:
+            code:
+              type: string
+              enum: [revision_payload_mismatch, reading_checkpoint_mismatch, invalid_measurement]
+            detail: { type: string, minLength: 1 }
+      if:
+        properties:
+          status: { const: rejected }
+      then:
+        required: [error]
+      else:
+        not:
+          required: [error]
+    CheckpointSummary:
+      type: object
+      additionalProperties: false
+      required: [checkpoint_record_id, tracking_date, checkpoint_id, candidate_count]
+      properties:
+        checkpoint_record_id: { $ref: '#/components/schemas/Uuid' }
+        tracking_date: { $ref: '#/components/schemas/TrackingDate' }
+        checkpoint_id: { $ref: '#/components/schemas/CheckpointId' }
+        candidate_count: { type: integer, minimum: 1 }
+    ConflictList:
+      type: object
+      additionalProperties: false
+      required: [conflicts]
+      properties:
+        conflicts:
+          type: array
+          items: { $ref: '#/components/schemas/CheckpointSummary' }
+    Candidate:
+      type: object
+      additionalProperties: false
+      required: [candidate_id, device_id, device_label, reading_id, revision, measurement]
+      properties:
+        candidate_id: { $ref: '#/components/schemas/Uuid' }
+        device_id: { $ref: '#/components/schemas/Uuid' }
+        device_label: { type: string }
+        reading_id: { $ref: '#/components/schemas/Uuid' }
+        revision: { type: integer, minimum: 1, maximum: 2147483647 }
+        measurement: { $ref: '#/components/schemas/Measurement' }
+    ReviewSelection:
+      type: object
+      additionalProperties: false
+      required: [action]
+      properties:
+        action: { type: string, enum: [keep_candidate, discard_all, enter_replacement] }
+        candidate_id: { $ref: '#/components/schemas/Uuid' }
+        measurement: { $ref: '#/components/schemas/Measurement' }
+      oneOf:
+        - properties:
+            action: { const: keep_candidate }
+          required: [candidate_id]
+          not: { required: [measurement] }
+        - properties:
+            action: { const: discard_all }
+          not:
+            anyOf:
+              - required: [candidate_id]
+              - required: [measurement]
+        - properties:
+            action: { const: enter_replacement }
+          required: [measurement]
+          not: { required: [candidate_id] }
+    ReviewRequest:
+      type: object
+      additionalProperties: false
+      required: [expected_review_version, selection]
+      properties:
+        expected_review_version: { $ref: '#/components/schemas/ReviewVersion' }
+        selection: { $ref: '#/components/schemas/ReviewSelection' }
+    ReviewDecision:
+      type: object
+      additionalProperties: false
+      required: [decision_id, decided_at, reviewer_label, reviewed_version, selection]
+      properties:
+        decision_id: { $ref: '#/components/schemas/Uuid' }
+        decided_at: { $ref: '#/components/schemas/UtcInstant' }
+        reviewer_label: { type: string, minLength: 1 }
+        reviewed_version: { $ref: '#/components/schemas/ReviewVersion' }
+        selection: { $ref: '#/components/schemas/ReviewSelection' }
+    Outcome:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [missing, accepted, needs_review, discarded]
+        measurement: { $ref: '#/components/schemas/Measurement' }
+        source:
+          type: string
+          enum: [device, manual]
+      if:
+        properties:
+          status: { const: accepted }
+      then:
+        required: [measurement, source]
+      else:
+        not:
+          anyOf:
+            - required: [measurement]
+            - required: [source]
+    CheckpointView:
+      type: object
+      additionalProperties: false
+      required: [checkpoint_record_id, tracking_date, checkpoint_id, review_version, candidates, outcome, decisions]
+      properties:
+        checkpoint_record_id: { $ref: '#/components/schemas/Uuid' }
+        tracking_date: { $ref: '#/components/schemas/TrackingDate' }
+        checkpoint_id: { $ref: '#/components/schemas/CheckpointId' }
+        review_version: { $ref: '#/components/schemas/ReviewVersion' }
+        candidates:
+          type: array
+          items: { $ref: '#/components/schemas/Candidate' }
+        outcome: { $ref: '#/components/schemas/Outcome' }
+        decisions:
+          type: array
+          description: Immutable operator decisions, oldest first.
+          items: { $ref: '#/components/schemas/ReviewDecision' }
+    TrendSeries:
+      type: object
+      additionalProperties: false
+      required: [checkpoint_id, days]
+      properties:
+        checkpoint_id: { $ref: '#/components/schemas/CheckpointId' }
+        days:
+          type: array
+          minItems: 1
+          maxItems: 366
+          items:
+            type: object
+            additionalProperties: false
+            required: [tracking_date, outcome]
+            properties:
+              tracking_date: { $ref: '#/components/schemas/TrackingDate' }
+              outcome: { $ref: '#/components/schemas/Outcome' }
+    Problem:
+      type: object
+      required: [type, title, status, code]
+      properties:
+        type: { type: string, format: uri-reference }
+        title: { type: string }
+        status: { type: integer, minimum: 400, maximum: 599 }
+        code:
+          type: string
+          description: Machine-readable error code documented in the API guide.
+        detail: { type: string }
