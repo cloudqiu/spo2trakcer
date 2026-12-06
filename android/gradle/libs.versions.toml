@@ -3,6 +3,7 @@ agp = "9.0.1"
 kotlin = "2.2.10"
 activity = "1.12.2"
 composeBom = "2025.12.01"
+coroutines = "1.9.0"
 junit = "4.13.2"
 
 [libraries]
@@ -12,6 +13,7 @@ androidx-compose-foundation-layout = { module = "androidx.compose.foundation:fou
 androidx-compose-material3 = { module = "androidx.compose.material3:material3" }
 androidx-compose-ui = { module = "androidx.compose.ui:ui" }
 junit = { module = "junit:junit", version.ref = "junit" }
+kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
