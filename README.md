@@ -8,12 +8,23 @@ Readings are saved on the phone first. When the backend runs on the LAN, the car
 
 | Path | Purpose |
 | --- | --- |
-| `android/` | Kotlin and Jetpack Compose app, with Room over SQLite |
+| `android/` | Kotlin and Jetpack Compose app. Room over SQLite will be added with local reading storage. |
 | `backend/` | Rust service, REST API, SQLite migrations, and the review dashboard |
 | `api/` | [Versioned REST contract and fixtures](api/README.md) shared by Android and Rust |
 | `docs/` | Project documentation, starting with the [v1 domain contract](docs/domain.md) |
 
-The Android and backend directories will be introduced by their scaffold tickets. Docker Compose configuration will live at the repository root so the backend can be started on demand.
+The backend directory will be introduced by its scaffold ticket. Docker Compose configuration will live at the repository root so the backend can be started on demand.
+
+## Android build
+
+Open `android/` in Android Studio, or build from PowerShell with a supported JDK (17 or 21, or Android Studio's bundled JDK if compatible with Gradle 9.1), Android SDK Platform 36, and Build Tools 36.1.0. Set `JAVA_HOME` to the selected JDK and `ANDROID_HOME` to the SDK, or let Android Studio set the SDK path in the ignored `android/local.properties`.
+
+```powershell
+Set-Location android
+.\gradlew.bat assembleDebug testDebugUnitTest
+```
+
+The wrapper pins Gradle 9.1.0 and verifies its distribution checksum. The debug APK is written to `android/app/build/outputs/apk/debug/app-debug.apk`. The app targets API 36 and supports Android 8.0 (API 26) and up. API 26 provides the `java.time` APIs used for checkpoint dates and time zones.
 
 ## Architecture
 
