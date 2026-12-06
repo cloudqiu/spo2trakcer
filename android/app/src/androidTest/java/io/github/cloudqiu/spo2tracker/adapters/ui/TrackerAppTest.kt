@@ -1,6 +1,7 @@
 package io.github.cloudqiu.spo2tracker.adapters.ui
 
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertIsDisplayed
@@ -11,6 +12,10 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.Density
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import io.github.cloudqiu.spo2tracker.domain.CheckpointId
 import io.github.cloudqiu.spo2tracker.domain.CheckpointKey
 import io.github.cloudqiu.spo2tracker.domain.HeartRate
@@ -22,6 +27,8 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 
@@ -97,4 +104,37 @@ class TrackerAppTest {
         compose.onNodeWithText("0 of 4 checkpoints logged").assertIsDisplayed()
         compose.onNodeWithText("Morning quiet").assertIsDisplayed()
     }
+
+    @Test
+    fun eachReminderOpensAnEditorWithItsOwnCheckpointAndDate() {
+        val first = CheckpointId.MOVEMENT to date
+        val second = CheckpointId.SLEEP_TIME to date.plusDays(1)
+        val target = mutableStateOf<Pair<CheckpointId, LocalDate>?>(first)
+        val opened = ConcurrentHashMap.newKeySet<Pair<CheckpointId, LocalDate>>()
+        var consumed = 0
+        compose.setContent {
+            TrackerApp(
+                TodayState.Loading,
+                refreshToday = { },
+                reminderTarget = target.value,
+                onCheckpointOpened = {
+                    consumed++
+                    target.value = null
+                },
+                history = { },
+            ) { checkpoint, date, _ ->
+                val editor = viewModel<EditorTargetModel>(
+                    factory = viewModelFactory { initializer { EditorTargetModel(checkpoint to date) } },
+                )
+                SideEffect { opened += editor.target }
+            }
+        }
+
+        compose.waitUntil(timeoutMillis = 5_000) { first in opened }
+        compose.runOnIdle { target.value = second }
+        compose.waitUntil(timeoutMillis = 5_000) { second in opened }
+        compose.runOnIdle { assertEquals(2, consumed) }
+    }
+
+    private class EditorTargetModel(val target: Pair<CheckpointId, LocalDate>) : ViewModel()
 }

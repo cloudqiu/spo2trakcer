@@ -5,14 +5,21 @@ import android.content.Context
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import io.github.cloudqiu.spo2tracker.adapters.notifications.AlarmReminderScheduler
+import io.github.cloudqiu.spo2tracker.adapters.persistence.DataStoreReminderRepository
 import io.github.cloudqiu.spo2tracker.adapters.persistence.RoomReadingRepository
 import io.github.cloudqiu.spo2tracker.adapters.persistence.TrackerDatabase
 import io.github.cloudqiu.spo2tracker.application.ReadingClock
 import io.github.cloudqiu.spo2tracker.application.ReadingUseCases
+import io.github.cloudqiu.spo2tracker.application.ReminderUseCases
 import io.github.cloudqiu.spo2tracker.domain.Subject
 import java.time.Instant
 import java.time.ZoneId
 import java.util.UUID
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 private val Context.subjectProfile by preferencesDataStore("subject_profile")
 private val localSubjectId = stringPreferencesKey("local_subject_id")
@@ -23,6 +30,21 @@ class TrackerApplication : Application() {
 
     internal val readings by lazy {
         ReadingUseCases(RoomReadingRepository(TrackerDatabase.open(this)), clock)
+    }
+
+    internal val reminders by lazy {
+        ReminderUseCases(DataStoreReminderRepository(this), AlarmReminderScheduler(this, clock), ::localSubject)
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {
+            try {
+                reminders.rescheduleAll()
+            } catch (_: Exception) {
+                // Changing a reminder in Settings schedules it again.
+            }
+        }
     }
 
     internal suspend fun localSubject(): Subject {

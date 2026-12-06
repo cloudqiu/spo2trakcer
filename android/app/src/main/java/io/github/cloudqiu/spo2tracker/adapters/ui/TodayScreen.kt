@@ -171,10 +171,12 @@ private fun CheckpointReadout(reading: ReadingRevision?, alignment: Alignment.Ho
 }
 
 @Composable
-internal fun checkpointTitle(checkpoint: CheckpointId): String =
-    stringResource(CheckpointPresentation.entries.first { it.id == checkpoint }.title)
+internal fun checkpointTitle(checkpoint: CheckpointId): String = stringResource(checkpointTitleRes(checkpoint))
 
-private enum class CheckpointPresentation(
+internal fun checkpointTitleRes(checkpoint: CheckpointId): Int =
+    CheckpointPresentation.entries.first { it.id == checkpoint }.title
+
+internal enum class CheckpointPresentation(
     val id: CheckpointId,
     @get:StringRes val title: Int,
     @get:StringRes val context: Int,

@@ -24,6 +24,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
@@ -59,14 +60,20 @@ private enum class Destination(@get:StringRes val title: Int, val icon: ImageVec
 internal fun TrackerApp(
     today: TodayState,
     refreshToday: () -> Unit,
+    reminderTarget: Pair<CheckpointId, LocalDate>? = null,
+    onCheckpointOpened: () -> Unit = {},
     history: @Composable () -> Unit,
+    settings: @Composable () -> Unit = { TrackerHeader(stringResource(Destination.SETTINGS.title)) },
     editor: @Composable (CheckpointId, LocalDate, () -> Unit) -> Unit,
 ) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentToday by rememberUpdatedState(today)
     val currentRefresh by rememberUpdatedState(refreshToday)
+    val currentReminderTarget by rememberUpdatedState(reminderTarget)
+    val currentOpened by rememberUpdatedState(onCheckpointOpened)
     val currentHistory by rememberUpdatedState(history)
+    val currentSettings by rememberUpdatedState(settings)
     val currentEditor by rememberUpdatedState(editor)
     MaterialTheme(colorScheme = if (isSystemInDarkTheme()) DarkColors else LightColors) {
         val colors = MaterialTheme.colorScheme
@@ -103,6 +110,18 @@ internal fun TrackerApp(
                 }
             },
         ) { padding ->
+            val requested = currentReminderTarget
+            LaunchedEffect(requested) {
+                if (requested != null) {
+                    val (checkpoint, date) = requested
+                    val current = navController.currentBackStackEntry
+                    val sameEditor = current?.destination?.route == ReadingEditorRoutePattern &&
+                        current.arguments?.getString("checkpoint") == checkpoint.code &&
+                        current.arguments?.getString("date") == date.toString()
+                    if (!sameEditor) navController.navigate("reading/${checkpoint.code}/$date")
+                    currentOpened()
+                }
+            }
             NavHost(navController, Destination.TODAY.route, Modifier.fillMaxSize().padding(padding)) {
                 composable(Destination.TODAY.route) {
                     LifecycleResumeEffect(Unit) {
@@ -117,7 +136,7 @@ internal fun TrackerApp(
                     currentHistory()
                 }
                 composable(Destination.SETTINGS.route) {
-                    TrackerHeader(stringResource(Destination.SETTINGS.title))
+                    currentSettings()
                 }
                 composable(ReadingEditorRoutePattern) { entry ->
                     val checkpointCode = entry.arguments?.getString("checkpoint")
