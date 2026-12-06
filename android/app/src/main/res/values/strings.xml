@@ -1,4 +1,23 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">SpO₂ Tracker</string>
+    <string name="tab_today">Today</string>
+    <string name="tab_history">History</string>
+    <string name="tab_settings">Settings</string>
+    <string name="today_loading">Loading today’s readings…</string>
+    <string name="today_unavailable">Couldn’t load today’s readings.</string>
+    <string name="retry">Try again</string>
+    <string name="checkpoints_logged">%1$d of %2$d checkpoints logged</string>
+    <string name="checkpoint_morning">Morning quiet</string>
+    <string name="checkpoint_lunch">Lunchtime</string>
+    <string name="checkpoint_movement">Movement</string>
+    <string name="checkpoint_sleep">Sleep time</string>
+    <string name="checkpoint_after_waking">After waking</string>
+    <string name="checkpoint_around_lunch">Around lunch</string>
+    <string name="checkpoint_before_sunset">Before sunset</string>
+    <string name="checkpoint_bedtime">Bedtime</string>
+    <string name="checkpoint_not_logged">Not logged</string>
+    <string name="saved_on_phone_at">%1$s · Saved on this phone</string>
+    <string name="spo2_readout">%1$s%%</string>
+    <string name="pulse_readout">%1$s bpm</string>
 </resources>

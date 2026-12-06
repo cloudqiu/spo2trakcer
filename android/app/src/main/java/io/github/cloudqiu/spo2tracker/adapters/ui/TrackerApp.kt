@@ -1,0 +1,162 @@
+package io.github.cloudqiu.spo2tracker.adapters.ui
+
+import androidx.annotation.StringRes
+import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import io.github.cloudqiu.spo2tracker.R
+
+private enum class Destination(@get:StringRes val title: Int, val icon: ImageVector) {
+    TODAY(R.string.tab_today, TrackerIcons.today),
+    HISTORY(R.string.tab_history, TrackerIcons.history),
+    SETTINGS(R.string.tab_settings, TrackerIcons.settings);
+
+    val route: String = name.lowercase()
+}
+
+@Composable
+internal fun TrackerApp(today: TodayState, refreshToday: () -> Unit) {
+    val navController = rememberNavController()
+    val backStackEntry by navController.currentBackStackEntryAsState()
+    val currentToday by rememberUpdatedState(today)
+    val currentRefresh by rememberUpdatedState(refreshToday)
+    MaterialTheme(colorScheme = if (isSystemInDarkTheme()) DarkColors else LightColors) {
+        val colors = MaterialTheme.colorScheme
+        Scaffold(
+            modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
+            containerColor = colors.background,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            bottomBar = {
+                NavigationBar(containerColor = colors.surface, tonalElevation = 0.dp) {
+                    Destination.entries.forEach { destination ->
+                        NavigationBarItem(
+                            modifier = Modifier.testTag("tab_${destination.route}"),
+                            selected = (backStackEntry?.destination?.route ?: Destination.TODAY.route) == destination.route,
+                            onClick = {
+                                navController.navigate(destination.route) {
+                                    popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
+                            },
+                            icon = { Icon(destination.icon, contentDescription = null) },
+                            label = { Text(stringResource(destination.title)) },
+                            colors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = colors.onPrimaryContainer,
+                                selectedTextColor = colors.onSurface,
+                                indicatorColor = colors.primaryContainer,
+                                unselectedIconColor = colors.onSurfaceVariant,
+                                unselectedTextColor = colors.onSurfaceVariant,
+                            ),
+                        )
+                    }
+                }
+            },
+        ) { padding ->
+            NavHost(navController, Destination.TODAY.route, Modifier.fillMaxSize().padding(padding)) {
+                composable(Destination.TODAY.route) {
+                    LifecycleResumeEffect(Unit) {
+                        currentRefresh()
+                        onPauseOrDispose { }
+                    }
+                    TodayScreen(currentToday, currentRefresh)
+                }
+                composable(Destination.HISTORY.route) {
+                    TrackerHeader(stringResource(Destination.HISTORY.title))
+                }
+                composable(Destination.SETTINGS.route) {
+                    TrackerHeader(stringResource(Destination.SETTINGS.title))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun TrackerHeader(title: String, date: String? = null, progress: String? = null) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.inverseSurface)
+            .statusBarsPadding()
+            .padding(horizontal = 24.dp, vertical = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        val textColor = MaterialTheme.colorScheme.inverseOnSurface
+        date?.let { Text(it, color = textColor, style = MaterialTheme.typography.bodyMedium) }
+        Text(
+            text = title,
+            modifier = Modifier.semantics { heading() },
+            color = textColor,
+            style = MaterialTheme.typography.headlineLarge.copy(fontFamily = FontFamily.Serif),
+        )
+        progress?.let { Text(it, color = textColor, style = MaterialTheme.typography.bodyMedium) }
+    }
+}
+
+private val LightColors = lightColorScheme(
+    primary = Color(0xFF295843),
+    onPrimary = Color(0xFFFFFFFF),
+    primaryContainer = Color(0xFFE4EEE4),
+    onPrimaryContainer = Color(0xFF295843),
+    background = Color(0xFFFAF8F1),
+    onBackground = Color(0xFF202D27),
+    surface = Color(0xFFFFFDF8),
+    onSurface = Color(0xFF202D27),
+    onSurfaceVariant = Color(0xFF52635A),
+    outlineVariant = Color(0xFFE1E6DA),
+    inverseSurface = Color(0xFF254D3C),
+    inverseOnSurface = Color(0xFFF6FBF4),
+)
+
+private val DarkColors = darkColorScheme(
+    primary = Color(0xFFAEE0BC),
+    onPrimary = Color(0xFF173726),
+    primaryContainer = Color(0xFF354D40),
+    onPrimaryContainer = Color(0xFFD9EEE0),
+    background = Color(0xFF1C211F),
+    onBackground = Color(0xFFEDF3EB),
+    surface = Color(0xFF282F2B),
+    onSurface = Color(0xFFEDF3EB),
+    onSurfaceVariant = Color(0xFFBAC9C0),
+    outlineVariant = Color(0xFF404C44),
+    inverseSurface = Color(0xFF2F5745),
+    inverseOnSurface = Color(0xFFF6FBF4),
+)
