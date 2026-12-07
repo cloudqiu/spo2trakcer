@@ -2,7 +2,7 @@
 name = "spo2-tracker-domain"
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.80"
+rust-version = "1.89"
 publish = false
 description = "Domain vocabulary and rules for the SpO₂ tracker"
 

@@ -44,7 +44,7 @@ async fn ready<P>(State(state): State<AppState<P>>) -> (StatusCode, Json<Readine
 where
     P: ReadinessProbe + Clone + Send + Sync + 'static,
 {
-    match state.probe.probe() {
+    match state.probe.probe().await {
         Readiness::Ready => (
             StatusCode::OK,
             Json(ReadinessResponse {

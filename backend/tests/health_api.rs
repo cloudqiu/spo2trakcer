@@ -1,3 +1,5 @@
+use std::future::Future;
+
 use axum::body::{to_bytes, Body};
 use axum::http::{Request, StatusCode};
 use tower::ServiceExt;
@@ -9,8 +11,8 @@ use spo2_tracker_backend::application::ports::{Readiness, ReadinessProbe};
 struct Ready;
 
 impl ReadinessProbe for Ready {
-    fn probe(&self) -> Readiness {
-        Readiness::Ready
+    fn probe(&self) -> impl Future<Output = Readiness> + Send + 'static {
+        std::future::ready(Readiness::Ready)
     }
 }
 
@@ -18,10 +20,10 @@ impl ReadinessProbe for Ready {
 struct NotReady;
 
 impl ReadinessProbe for NotReady {
-    fn probe(&self) -> Readiness {
-        Readiness::NotReady {
+    fn probe(&self) -> impl Future<Output = Readiness> + Send + 'static {
+        std::future::ready(Readiness::NotReady {
             reason: "storage is unreachable".to_string(),
-        }
+        })
     }
 }
 

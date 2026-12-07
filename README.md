@@ -36,7 +36,7 @@ Reminders use inexact daily alarms, so Android may delay or batch them to save b
 
 ## Backend build
 
-The backend is a Cargo workspace with the service in `backend/` and the domain crate in `backend/crates/domain/`. It needs a Rust toolchain (1.80 or newer) with `clippy` and `rustfmt`.
+The backend is a Cargo workspace with the service in `backend/` and the domain crate in `backend/crates/domain/`. It needs a Rust toolchain (1.89 or newer) with `clippy` and `rustfmt`.
 
 ```powershell
 Set-Location backend
@@ -53,6 +53,29 @@ The domain crate compiles on its own, so the rules never depend on the transport
 ```powershell
 cargo build -p spo2-tracker-domain
 ```
+
+## Database
+
+The service keeps its data in one SQLite file. The schema lives in `backend/migrations/` and SQLx applies it when the service starts, so a new database is complete before the first request is served. Every applied migration is recorded with its checksum in the `_sqlx_migrations` table.
+
+The tables hold facts, not derived state:
+
+| Table | Holds |
+| --- | --- |
+| `subjects` | The tracked person and their tracking time zone. |
+| `devices` | The phones that upload readings, with the hash of their upload token. |
+| `checkpoints` | One row per subject, tracking day, and slot, with the review version of that checkpoint. |
+| `readings` | A reading and the checkpoint it belongs to. |
+| `reading_revisions` | The immutable revisions of a reading, one row per revision number. |
+| `review_decisions` | The operator's decisions, keeping the values they acted on. |
+
+The outcome of a checkpoint is derived from its current candidates and its decisions by the domain rules, so the database never stores a second copy of it.
+
+The constraints protect the data: a subject holds one checkpoint per day and slot, a reading keeps one row per revision number, the saturation stays between 0 and 100 with one decimal place, and the heart rate stays positive. `backend/tests/schema.rs` checks them against a migrated database and a populated fixture.
+
+The migration files are checked out with LF line endings, so the checksum the service records is the same on every platform.
+
+The database path comes from `SPO2_DATABASE_PATH` and defaults to `data/spo2-tracker.sqlite3`. The service creates the file and its directory when they are missing.
 
 ## Architecture
 

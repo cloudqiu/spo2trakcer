@@ -11,8 +11,8 @@ impl<P: ReadinessProbe> CheckReadiness<P> {
         Self { probe }
     }
 
-    pub fn execute(&self) -> Readiness {
-        self.probe.probe()
+    pub async fn execute(&self) -> Readiness {
+        self.probe.probe().await
     }
 }
 
@@ -20,20 +20,22 @@ impl<P: ReadinessProbe> CheckReadiness<P> {
 mod tests {
     use super::*;
 
+    use std::future::Future;
+
     struct Unready;
 
     impl ReadinessProbe for Unready {
-        fn probe(&self) -> Readiness {
-            Readiness::NotReady {
+        fn probe(&self) -> impl Future<Output = Readiness> + Send + 'static {
+            std::future::ready(Readiness::NotReady {
                 reason: "storage is unreachable".to_string(),
-            }
+            })
         }
     }
 
-    #[test]
-    fn reports_the_probe_result() {
+    #[tokio::test]
+    async fn reports_the_probe_result() {
         assert_eq!(
-            CheckReadiness::new(Unready).execute(),
+            CheckReadiness::new(Unready).execute().await,
             Readiness::NotReady {
                 reason: "storage is unreachable".to_string()
             }

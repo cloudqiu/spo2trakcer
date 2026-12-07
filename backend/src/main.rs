@@ -1,4 +1,4 @@
-use spo2_tracker_backend::adapters::persistence::LocalReadinessProbe;
+use spo2_tracker_backend::adapters::persistence::{SqliteReadinessProbe, Store};
 use spo2_tracker_backend::{config::ServerConfig, router, telemetry};
 
 #[tokio::main]
@@ -6,7 +6,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let config = ServerConfig::from_env()?;
     telemetry::init(config.log_filter())?;
 
-    let app = router(LocalReadinessProbe);
+    let store = Store::open(config.database_path()).await?;
+    let probe = SqliteReadinessProbe::new(store.pool().clone());
+    let app = router(probe);
+
     let listener = tokio::net::TcpListener::bind(config.bind_address()).await?;
     tracing::info!(address = %listener.local_addr()?, "SpO₂ tracker backend listening");
 
