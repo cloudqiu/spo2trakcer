@@ -7,9 +7,15 @@
 pub mod checkpoint;
 pub mod measurement;
 pub mod reading;
+pub mod reconciliation;
 pub mod subject;
 
 pub use checkpoint::{CheckpointId, CheckpointKey};
 pub use measurement::{HeartRate, Measurement, MeasurementError, SpO2};
 pub use reading::{ReadingRevision, RevisionError};
+pub use reconciliation::{
+    AcceptedReading, AcceptedSource, Candidate, CandidateError, Checkpoint, CheckpointOutcome,
+    IgnoredReason, OutcomeStatus, ReviewDecision, ReviewError, ReviewSelection, ReviewVersion,
+    SubmissionOutcome,
+};
 pub use subject::Subject;

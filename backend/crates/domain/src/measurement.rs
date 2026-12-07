@@ -102,6 +102,15 @@ impl Measurement {
     pub fn entered_offset_minutes(&self) -> i32 {
         self.entered_offset_minutes
     }
+
+    /// Two measurements describe the same reading when their values and their instant match.
+    /// The entered zone and offset are the recorder's context and do not affect the
+    /// comparison, so two phones may report one reading in different local times.
+    pub fn same_reading_as(&self, other: &Measurement) -> bool {
+        self.spo2 == other.spo2
+            && self.heart_rate == other.heart_rate
+            && self.measured_at == other.measured_at
+    }
 }
 
 /// Why a measurement was rejected.
@@ -181,6 +190,30 @@ mod tests {
             }
         );
         assert!(measurement_at("2026-12-06T16:20:00Z", 480).is_ok());
+    }
+
+    #[test]
+    fn readings_match_on_their_values_and_instant() {
+        let shanghai = measurement_at("2026-12-06T16:20:00Z", 480).expect("a valid measurement");
+        let same_instant_other_zone = Measurement::new(
+            SpO2::new(97.5).unwrap(),
+            HeartRate::new(67).unwrap(),
+            Utc.with_ymd_and_hms(2026, 12, 6, 16, 20, 0).unwrap(),
+            Tz::Asia__Tokyo,
+            540,
+        )
+        .expect("a valid measurement");
+        let other_values = Measurement::new(
+            SpO2::new(96.5).unwrap(),
+            HeartRate::new(67).unwrap(),
+            Utc.with_ymd_and_hms(2026, 12, 6, 16, 20, 0).unwrap(),
+            Tz::Asia__Shanghai,
+            480,
+        )
+        .expect("a valid measurement");
+
+        assert!(shanghai.same_reading_as(&same_instant_other_zone));
+        assert!(!shanghai.same_reading_as(&other_values));
     }
 
     #[test]
