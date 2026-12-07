@@ -1,0 +1,31 @@
+[package]
+name = "spo2-tracker-backend"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.80"
+publish = false
+description = "LAN backend for the SpO₂ tracker: ingestion, reconciliation and trends"
+
+[workspace]
+members = ["crates/domain"]
+
+[dependencies]
+spo2-tracker-domain = { path = "crates/domain" }
+axum = "0.8"
+chrono = "0.4"
+chrono-tz = "0.10"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

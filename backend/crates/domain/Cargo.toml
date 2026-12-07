@@ -1,0 +1,18 @@
+[package]
+name = "spo2-tracker-domain"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.80"
+publish = false
+description = "Domain vocabulary and rules for the SpO₂ tracker"
+
+[dependencies]
+chrono = "0.4"
+chrono-tz = "0.10"
+uuid = { version = "1", features = ["v4"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
