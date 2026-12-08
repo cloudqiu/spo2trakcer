@@ -124,6 +124,53 @@ async fn the_certificate_is_refused_for_another_address() {
     server.abort();
 }
 
+#[tokio::test]
+async fn a_new_address_keeps_the_identity_and_changes_the_certificate() {
+    let key = tls::new_private_key().expect("a key");
+    let first =
+        tls::issue_certificate("instance-1", "127.0.0.1", &key, Utc::now()).expect("a certificate");
+    let second =
+        tls::issue_certificate("instance-1", "192.0.2.7", &key, Utc::now()).expect("a certificate");
+
+    assert_eq!(first.instance_id, second.instance_id, "the identity stays");
+    assert_ne!(
+        first.certificate_pem, second.certificate_pem,
+        "the certificate changes"
+    );
+    assert_eq!(first.subject_host, "127.0.0.1");
+    assert_eq!(second.subject_host, "192.0.2.7");
+}
+
+#[tokio::test]
+async fn a_certificate_for_a_new_address_serves_that_address_only() {
+    let key = tls::new_private_key().expect("a key");
+    let certificate =
+        tls::issue_certificate("instance-1", "192.0.2.7", &key, Utc::now()).expect("a certificate");
+
+    let address = free_address();
+    let config = tls::rustls_config(&certificate.certificate_pem, &key).expect("a server config");
+    let server = axum_server::bind_rustls(
+        address,
+        axum_server::tls_rustls::RustlsConfig::from_config(config),
+    )
+    .serve(
+        Router::new()
+            .route("/ping", get(|| async { "pong" }))
+            .into_make_service(),
+    );
+    let server = tokio::spawn(server);
+
+    let response = request(address, "192.0.2.7", &certificate.certificate_pem)
+        .await
+        .expect("the certificate covers the new address");
+    assert!(response.contains("200 OK"), "{response}");
+
+    let refused = request(address, "127.0.0.1", &certificate.certificate_pem).await;
+    assert!(refused.is_err(), "the old address is refused");
+
+    server.abort();
+}
+
 /// Finds a free port on the loopback interface.
 fn free_address() -> SocketAddr {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a free port");

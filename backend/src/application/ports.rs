@@ -119,6 +119,11 @@ pub trait SessionStore: Send + Sync {
         session_id: String,
         revoked_at: DateTime<Utc>,
     ) -> BoxFuture<Result<(), StorageFailure>>;
+
+    fn revoke_all_sessions(
+        &self,
+        revoked_at: DateTime<Utc>,
+    ) -> BoxFuture<Result<(), StorageFailure>>;
 }
 
 /// Tells the time.

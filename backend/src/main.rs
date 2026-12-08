@@ -141,7 +141,9 @@ async fn ensure_operator(
                 updated_at: now,
             };
             store.save_operator(operator.clone()).await?;
-            tracing::info!("the operator credential was stored");
+            // The sessions of the old password end with it.
+            store.revoke_all_sessions(now).await?;
+            tracing::info!("the operator credential was stored and the old sessions ended");
             operator
         }
     };

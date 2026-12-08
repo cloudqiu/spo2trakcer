@@ -53,7 +53,7 @@ The service speaks HTTPS only. It issues its own certificate for the address it 
 | Variable | Meaning |
 | --- | --- |
 | `SPO2_BIND_ADDRESS` | The address the listener binds, `127.0.0.1:8080` by default. |
-| `SPO2_ADVERTISED_HOST` | The host the phones and the dashboard are told to reach. It follows the bind address and has to be the LAN address of the machine. |
+| `SPO2_ADVERTISED_HOST` | The host the phones and the dashboard are told to reach. It follows the bind address, and it has to be set when the listener binds every address. |
 | `SPO2_DATABASE_PATH` | The SQLite file, `data/spo2-tracker.sqlite3` by default. |
 | `SPO2_LOG_FILTER` | The tracing filter, `info` by default. |
 | `SPO2_ADMIN_USERNAME` | The name the operator signs in with, `operator` by default. |

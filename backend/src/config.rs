@@ -34,8 +34,16 @@ impl ServerConfig {
         let bind_address = bind_address
             .parse()
             .map_err(|_| ConfigError::InvalidBindAddress(bind_address.clone()))?;
-        let advertised_host = lookup("SPO2_ADVERTISED_HOST")
-            .unwrap_or_else(|| default_advertised_host(&bind_address));
+        let advertised_host = match lookup("SPO2_ADVERTISED_HOST") {
+            Some(host) => host,
+            None => {
+                let host = default_advertised_host(&bind_address);
+                if is_unspecified(&host) {
+                    return Err(ConfigError::MissingAdvertisedHost);
+                }
+                host
+            }
+        };
         let database_path = lookup("SPO2_DATABASE_PATH")
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from(DEFAULT_DATABASE_PATH));
@@ -95,10 +103,18 @@ fn default_advertised_host(bind_address: &SocketAddr) -> String {
     bind_address.ip().to_string()
 }
 
+/// Reports whether the address listens on every interface.
+///
+/// Such an address cannot be reached, so it cannot be the address of the certificate.
+fn is_unspecified(host: &str) -> bool {
+    matches!(host, "0.0.0.0" | "::" | "[::]")
+}
+
 /// Why the configuration was rejected.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConfigError {
     InvalidBindAddress(String),
+    MissingAdvertisedHost,
     WeakAdminPassword { length: usize },
 }
 
@@ -111,6 +127,10 @@ impl std::fmt::Display for ConfigError {
                     "the bind address '{value}' is not a valid socket address"
                 )
             }
+            ConfigError::MissingAdvertisedHost => write!(
+                formatter,
+                "the advertised host has to be set when the listener binds every address"
+            ),
             ConfigError::WeakAdminPassword { length } => write!(
                 formatter,
                 "the operator password needs at least {MINIMUM_PASSWORD_LENGTH} characters, got {length}"
@@ -182,6 +202,15 @@ mod tests {
         })
         .expect_err("a short password");
         assert_eq!(error, ConfigError::WeakAdminPassword { length: 5 });
+    }
+
+    #[test]
+    fn refuses_a_listener_that_binds_every_address() {
+        let error = ServerConfig::from_lookup(|key| {
+            (key == "SPO2_BIND_ADDRESS").then(|| "0.0.0.0:8443".to_string())
+        })
+        .expect_err("the address of the machine is unknown");
+        assert_eq!(error, ConfigError::MissingAdvertisedHost);
     }
 
     #[test]

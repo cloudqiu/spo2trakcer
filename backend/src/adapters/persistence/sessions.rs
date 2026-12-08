@@ -155,4 +155,19 @@ impl SessionStore for SqliteSessionStore {
             Ok(())
         })
     }
+
+    fn revoke_all_sessions(
+        &self,
+        revoked_at: DateTime<Utc>,
+    ) -> BoxFuture<Result<(), StorageFailure>> {
+        let pool = self.pool.clone();
+        Box::pin(async move {
+            sqlx::query("UPDATE admin_sessions SET revoked_at = ? WHERE revoked_at IS NULL")
+                .bind(revoked_at.to_rfc3339())
+                .execute(&pool)
+                .await
+                .map_err(failure)?;
+            Ok(())
+        })
+    }
 }
