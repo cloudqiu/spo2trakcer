@@ -24,7 +24,11 @@ const FINGERPRINT: &str = "RBNvo1WzZ4oRRq0W9-hknpT7T8If536DEMBg9hyq_4o";
 
 /// The versioned API with one operator, one identity and one subject.
 async fn api() -> Router {
-    let store = Store::open_in_memory().await.expect("the migrations apply");
+    api_with(Store::open_in_memory().await.expect("the migrations apply")).await
+}
+
+/// The versioned API on the given store.
+async fn api_with(store: Store) -> Router {
     let sessions = SqliteSessionStore::new(store.pool().clone());
     let identities = SqliteIdentityStore::new(store.pool().clone());
     let devices = SqliteDeviceStore::new(store.pool().clone());
@@ -237,7 +241,7 @@ async fn an_expired_code_cannot_be_claimed() {
         .await
         .expect("the code is stored");
 
-    let app = api().await;
+    let app = api_with(store).await;
     let (status, problem) = claim(
         &app,
         serde_json::json!({ "pairing_code": secret, "device_label": "Caregiver phone A" }),

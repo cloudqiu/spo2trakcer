@@ -10,6 +10,7 @@ use axum::http::{header, HeaderMap, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, post};
 use axum::{Json, Router};
+use chrono::SecondsFormat;
 use serde::{Deserialize, Serialize};
 
 use crate::adapters::http::{pairing_failure, problem, ApiState};
@@ -115,7 +116,7 @@ async fn sign_in(State(state): State<ApiState>, Json(request): Json<SignInReques
 
     let body = Json(SessionResponse {
         csrf_token,
-        expires_at: auth::expires_at(now).to_rfc3339(),
+        expires_at: auth::expires_at(now).to_rfc3339_opts(SecondsFormat::Millis, true),
     });
     let mut response = (StatusCode::OK, body).into_response();
     response
@@ -190,7 +191,7 @@ async fn issue_pairing_code(
         endpoint: qr.endpoint().to_string(),
         server_key_sha256: qr.server_key_sha256().to_string(),
         pairing_code: qr.pairing_code().to_string(),
-        expires_at: qr.expires_at().to_rfc3339(),
+        expires_at: qr.expires_at().to_rfc3339_opts(SecondsFormat::Millis, true),
     });
     let mut response = (StatusCode::CREATED, body).into_response();
     response

@@ -115,8 +115,7 @@ impl DeviceStore for SqliteDeviceStore {
                  VALUES (?, ?, ?, ?, ?) \
                  ON CONFLICT (id) DO UPDATE SET \
                  label = excluded.label, \
-                 upload_token_hash = excluded.upload_token_hash, \
-                 revoked_at = NULL",
+                 upload_token_hash = excluded.upload_token_hash",
             )
             .bind(&device.id)
             .bind(&device.subject_id)
