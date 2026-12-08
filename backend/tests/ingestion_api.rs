@@ -855,7 +855,11 @@ async fn a_candidate_that_advances_moves_the_review_version() {
 
 #[tokio::test]
 async fn parallel_retries_are_acknowledged_without_a_duplicate() {
-    let path = std::env::temp_dir().join(format!("spo2-b06-{}.sqlite3", uuid::Uuid::new_v4()));
+    // The database lives under the build directory, so a locked file cannot pile up in
+    // the temporary directory of the machine.
+    let directory = std::path::Path::new("target").join("parallel-ingestion");
+    std::fs::create_dir_all(&directory).expect("the test directory is created");
+    let path = directory.join(format!("spo2-{}.sqlite3", uuid::Uuid::new_v4()));
     let store = Store::open(&path).await.expect("the database opens");
     let pool = store.pool().clone();
     let app = api_with(store).await;
@@ -883,7 +887,4 @@ async fn parallel_retries_are_acknowledged_without_a_duplicate() {
 
     drop(app);
     drop(pool);
-    let _ = std::fs::remove_file(&path);
-    let _ = std::fs::remove_file(path.with_extension("sqlite3-wal"));
-    let _ = std::fs::remove_file(path.with_extension("sqlite3-shm"));
 }

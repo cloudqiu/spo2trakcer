@@ -155,10 +155,10 @@ impl IngestionStore for SqliteIngestionStore {
 
             match write_batch(&mut connection, items).await {
                 Ok(result) => {
-                    sqlx::query("COMMIT")
-                        .execute(&mut *connection)
-                        .await
-                        .map_err(failure)?;
+                    if let Err(error) = sqlx::query("COMMIT").execute(&mut *connection).await {
+                        let _ = sqlx::query("ROLLBACK").execute(&mut *connection).await;
+                        return Err(failure(error));
+                    }
                     Ok(result)
                 }
                 Err(failure) => {
@@ -270,8 +270,22 @@ async fn store_revision(
         RevisionOutcome::Duplicate => (ReceiptStatus::Duplicate, false),
         RevisionOutcome::Superseded => {
             // The older revision joins the history and leaves the candidate alone.
-            insert_revision(connection, &device, &reading, revision, &incoming).await?;
-            (ReceiptStatus::Superseded, false)
+            let inserted =
+                insert_revision(connection, &device, &reading, revision, &incoming).await?;
+            if inserted {
+                (ReceiptStatus::Superseded, false)
+            } else {
+                // A parallel batch stored the same revision first.
+                match repeated_revision(connection, &device, &reading, revision).await? {
+                    Some(stored) if stored.measurement.same_reading_as(incoming.measurement()) => {
+                        (ReceiptStatus::Duplicate, false)
+                    }
+                    _ => (
+                        ReceiptStatus::Rejected(ItemError::RevisionPayloadMismatch),
+                        false,
+                    ),
+                }
+            }
         }
         RevisionOutcome::Rejected(rejection) => {
             (ReceiptStatus::Rejected(item_error(rejection)), false)
