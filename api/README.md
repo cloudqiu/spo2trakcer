@@ -37,6 +37,8 @@ The operator password comes from the `SPO2_ADMIN_PASSWORD` environment variable 
 - `rejected` includes an item error. Keep the local reading and surface the error for correction. Retrying an unchanged rejected item will not fix it. Reusing a revision key with different field values yields `revision_payload_mismatch`. Changing its tracking day or checkpoint under a new revision yields `reading_checkpoint_mismatch`. A measurement with an invalid IANA time zone or mismatched entry offset yields `invalid_measurement`.
 - The tracking date is explicit and may differ from the local date of the measurement. SpO₂ is a percentage expressed as a JSON number with at most one decimal place of precision. Heart rate is a whole number of beats per minute. `entered_offset_minutes` is signed, with positive offsets east of UTC.
 
+The answer also carries the state of every checkpoint the batch touched. A checkpoint whose candidates agree on their values and their instant is `accepted`, and a checkpoint with candidates that differ is `needs_review`. A conflicting candidate therefore moves the checkpoint into review, and the backend never chooses between competing candidates by upload order. Every stored reading stays in the history, so the operator can see both sources. A candidate that advances its reading moves the review version of the checkpoint, so a reviewer has to load it again before deciding.
+
 ## Review and trends
 
 Load the conflict list by inclusive tracking-date range, then fetch an individual checkpoint. The dashboard submits its `review_version` as `expected_review_version` with exactly one action. The backend checks the token and writes the decision in the same transaction. On HTTP 409, reload the current checkpoint before submitting a decision again.
@@ -66,7 +68,7 @@ The JSON fixtures use synthetic data. They group wire bodies by scenario so both
 | Fixture | OpenAPI schemas and expected behavior |
 | --- | --- |
 | [Pairing](fixtures/pairing.json) | `qr` matches `PairingQr`, `request` matches `PairingClaim`, and `response` matches `DeviceEnrollment`. |
-| [Upload](fixtures/upload.json) | Submit `request` (`ReadingBatch`). The first response is `first_response` (`UploadResult`). Retrying the same request yields `retry_response`. |
+| [Upload](fixtures/upload.json) | Submit `request` (`ReadingBatch`). The first response is `first_response` (`UploadResult`). Retrying the same request yields `retry_response`. `conflicting_request` comes from a second device and answers with `conflicting_response`, whose checkpoint is `needs_review`. |
 | [Out-of-order revision](fixtures/upload-out-of-order.json) | After `current_request` is stored, send `late_request`. Its `late_response` acknowledges the older revision without replacing the active candidate. |
 | [Conflict review](fixtures/review.json) | `list` is a `ConflictList` and `checkpoint` is a `CheckpointView`. Each entry in `requests` is an independent `ReviewRequest` for that snapshot. In a separate run, upload the second device's `intervening_upload` (`ReadingBatch`), then submit the original keep request and expect `stale_response` (`Problem`). |
 | [Operator session](fixtures/session.json) | `request` matches `SignInRequest` and `response` matches `OperatorSession`. The session cookie is set with the response. |

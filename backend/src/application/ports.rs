@@ -5,6 +5,8 @@ use std::pin::Pin;
 
 use chrono::{DateTime, Utc};
 
+use super::ingestion::{IngestResult, PreparedItem};
+
 /// A future that can be kept behind a trait object.
 pub type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send + 'static>>;
 
@@ -126,6 +128,37 @@ pub struct StoredSubject {
     pub id: String,
     pub tracking_time_zone: String,
     pub created_at: DateTime<Utc>,
+}
+
+/// Stores the reading batches of a device.
+///
+/// The whole batch is written in one transaction, so a batch either lands completely or
+/// not at all, and the receipts answer for every item of it.
+pub trait IngestionStore: Send + Sync {
+    /// Finds the device that owns the upload credential.
+    fn load_device_by_token(
+        &self,
+        token_hash: String,
+    ) -> BoxFuture<Result<Option<StoredDevice>, StorageFailure>>;
+
+    /// Writes the prepared batch and answers with one receipt per item.
+    fn ingest(&self, items: Vec<PreparedItem>) -> BoxFuture<Result<IngestResult, StorageFailure>>;
+}
+
+impl<T> IngestionStore for std::sync::Arc<T>
+where
+    T: IngestionStore + ?Sized,
+{
+    fn load_device_by_token(
+        &self,
+        token_hash: String,
+    ) -> BoxFuture<Result<Option<StoredDevice>, StorageFailure>> {
+        (**self).load_device_by_token(token_hash)
+    }
+
+    fn ingest(&self, items: Vec<PreparedItem>) -> BoxFuture<Result<IngestResult, StorageFailure>> {
+        (**self).ingest(items)
+    }
 }
 
 /// Keeps the pairing codes, the paired devices and the subject.

@@ -5,6 +5,7 @@
 //! Android domain model so both applications speak the same language.
 
 pub mod checkpoint;
+pub mod ingestion;
 pub mod measurement;
 pub mod pairing;
 pub mod reading;
@@ -12,6 +13,7 @@ pub mod reconciliation;
 pub mod subject;
 
 pub use checkpoint::{CheckpointId, CheckpointKey};
+pub use ingestion::{KnownReading, Rejection, RevisionOutcome, StoredRevision};
 pub use measurement::{HeartRate, Measurement, MeasurementError, SpO2};
 pub use pairing::{
     ClaimDecision, ClaimRefusal, DeviceOperation, DevicePrivilege, KnownDevice, PairingCode,

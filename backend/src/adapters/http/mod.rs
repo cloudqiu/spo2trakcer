@@ -15,7 +15,7 @@ use serde::Serialize;
 
 use crate::application::pairing::PairingError;
 use crate::application::ports::{
-    Clock, DeviceStore, IdentityStore, Readiness, ReadinessProbe, SessionStore,
+    Clock, DeviceStore, IdentityStore, IngestionStore, Readiness, ReadinessProbe, SessionStore,
 };
 
 pub mod admin;
@@ -50,6 +50,7 @@ pub struct ApiState {
     pub sessions: Arc<dyn SessionStore>,
     pub identities: Arc<dyn IdentityStore>,
     pub devices: Arc<dyn DeviceStore>,
+    pub ingestion: Arc<dyn IngestionStore>,
     /// The base URL the phones and the dashboard are told to reach.
     pub endpoint: String,
     /// The fingerprint of the public key of the backend.

@@ -6,6 +6,7 @@ use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use spo2_tracker_backend::adapters::http::{api_router, router, ApiState};
 use spo2_tracker_backend::adapters::persistence::devices::SqliteDeviceStore;
 use spo2_tracker_backend::adapters::persistence::identity::SqliteIdentityStore;
+use spo2_tracker_backend::adapters::persistence::ingestion::SqliteIngestionStore;
 use spo2_tracker_backend::adapters::persistence::sessions::SqliteSessionStore;
 use spo2_tracker_backend::adapters::persistence::{SqliteReadinessProbe, Store};
 use spo2_tracker_backend::adapters::tls;
@@ -29,6 +30,7 @@ async fn main() -> Result<(), Failure> {
     let identity_store = SqliteIdentityStore::new(store.pool().clone());
     let session_store = SqliteSessionStore::new(store.pool().clone());
     let device_store = SqliteDeviceStore::new(store.pool().clone());
+    let ingestion_store = SqliteIngestionStore::new(store.pool().clone());
 
     let identity = ensure_identity(&identity_store, clock.now()).await?;
     let certificate = ensure_certificate(
@@ -45,6 +47,7 @@ async fn main() -> Result<(), Failure> {
         sessions: Arc::new(session_store),
         identities: Arc::new(identity_store),
         devices: Arc::new(device_store),
+        ingestion: Arc::new(ingestion_store),
         endpoint: config.advertised_endpoint(),
         server_key_sha256: tls::server_key_fingerprint(&identity.private_key_pem)?,
         admin_enabled,

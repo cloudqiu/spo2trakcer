@@ -37,7 +37,7 @@ impl CheckpointId {
 }
 
 /// Identifies one checkpoint of one subject on one tracking day.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct CheckpointKey {
     subject_id: Uuid,
     tracking_date: NaiveDate,

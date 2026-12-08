@@ -68,6 +68,19 @@ The domain crate compiles on its own, so the rules never depend on the transport
 cargo build -p spo2-tracker-domain
 ```
 
+## Reading upload
+
+A paired phone uploads its pending revisions with `POST /api/v1/reading-batches` and the upload credential it holds. The batch carries at most 100 revisions, and the answer holds one receipt per revision after the batch was committed:
+
+| Status | Meaning |
+| --- | --- |
+| `stored` | The revision advanced the reading. |
+| `duplicate` | The very same revision was stored before, so nothing was written twice. |
+| `superseded` | An older revision. It joins the history and leaves the active candidate alone. |
+| `rejected` | The revision was refused, and the error says why. |
+
+The batch is written in one transaction, so it lands completely or not at all. A refused item does not hold back the rest of the batch, while a malformed batch is refused as a whole. The answer also carries the state of every checkpoint the batch touched, so a conflicting candidate shows up as `needs_review` right away.
+
 ## Database
 
 The service keeps its data in one SQLite file. The schema lives in `backend/migrations/` and SQLx applies it when the service starts, so a new database is complete before the first request is served. Every applied migration is recorded with its checksum in the `_sqlx_migrations` table.

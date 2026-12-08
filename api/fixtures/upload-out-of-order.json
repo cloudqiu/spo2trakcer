@@ -40,6 +40,14 @@
         "revision": 1,
         "status": "superseded"
       }
+    ],
+    "checkpoints": [
+      {
+        "checkpoint_record_id": "40000000-0000-4000-8000-000000000003",
+        "tracking_date": "2026-12-06",
+        "checkpoint_id": "morning_quiet",
+        "status": "accepted"
+      }
     ]
   }
 }

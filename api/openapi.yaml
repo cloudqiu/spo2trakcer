@@ -433,6 +433,21 @@ components:
           minItems: 1
           maxItems: 100
           items: { $ref: '#/components/schemas/UploadReceipt' }
+        checkpoints:
+          type: array
+          description: The checkpoints the batch touched and the outcome their candidates lead to.
+          items: { $ref: '#/components/schemas/CheckpointState' }
+    CheckpointState:
+      type: object
+      additionalProperties: false
+      required: [checkpoint_record_id, tracking_date, checkpoint_id, status]
+      properties:
+        checkpoint_record_id: { $ref: '#/components/schemas/Uuid' }
+        tracking_date: { $ref: '#/components/schemas/TrackingDate' }
+        checkpoint_id: { $ref: '#/components/schemas/CheckpointId' }
+        status:
+          type: string
+          enum: [missing, accepted, needs_review, discarded]
     UploadReceipt:
       type: object
       additionalProperties: false

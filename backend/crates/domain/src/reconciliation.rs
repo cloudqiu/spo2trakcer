@@ -389,11 +389,20 @@ impl Checkpoint {
     }
 
     fn resolve_from_candidates(&self) -> CheckpointOutcome {
-        let Some(first) = self.candidates.first() else {
+        Self::outcome_of(&self.candidates)
+    }
+
+    /// The outcome of a checkpoint that only has candidates.
+    ///
+    /// Candidates that agree on their values and their instant share one accepted
+    /// reading, and candidates that differ need a review. The operator's decisions are not
+    /// part of this: the review flow applies them to the snapshot it loaded, so a
+    /// checkpoint that was discarded keeps that state until the operator changes it.
+    pub fn outcome_of(candidates: &[Candidate]) -> CheckpointOutcome {
+        let Some(first) = candidates.first() else {
             return CheckpointOutcome::Missing;
         };
-        let agrees = self
-            .candidates
+        let agrees = candidates
             .iter()
             .all(|candidate| candidate.measurement().same_reading_as(first.measurement()));
         if agrees {

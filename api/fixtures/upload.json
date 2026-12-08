@@ -23,6 +23,14 @@
         "revision": 1,
         "status": "stored"
       }
+    ],
+    "checkpoints": [
+      {
+        "checkpoint_record_id": "40000000-0000-4000-8000-000000000001",
+        "tracking_date": "2026-12-06",
+        "checkpoint_id": "sleep_time",
+        "status": "accepted"
+      }
     ]
   },
   "retry_response": {
@@ -31,6 +39,48 @@
         "reading_id": "30000000-0000-4000-8000-000000000001",
         "revision": 1,
         "status": "duplicate"
+      }
+    ],
+    "checkpoints": [
+      {
+        "checkpoint_record_id": "40000000-0000-4000-8000-000000000001",
+        "tracking_date": "2026-12-06",
+        "checkpoint_id": "sleep_time",
+        "status": "accepted"
+      }
+    ]
+  },
+  "conflicting_request": {
+    "readings": [
+      {
+        "reading_id": "30000000-0000-4000-8000-000000000004",
+        "revision": 1,
+        "tracking_date": "2026-12-06",
+        "checkpoint_id": "movement",
+        "measurement": {
+          "spo2_percent": 98,
+          "heart_rate_bpm": 84,
+          "measured_at": "2026-12-06T08:35:00Z",
+          "entered_time_zone": "Asia/Shanghai",
+          "entered_offset_minutes": 480
+        }
+      }
+    ]
+  },
+  "conflicting_response": {
+    "receipts": [
+      {
+        "reading_id": "30000000-0000-4000-8000-000000000004",
+        "revision": 1,
+        "status": "stored"
+      }
+    ],
+    "checkpoints": [
+      {
+        "checkpoint_record_id": "40000000-0000-4000-8000-000000000002",
+        "tracking_date": "2026-12-06",
+        "checkpoint_id": "movement",
+        "status": "needs_review"
       }
     ]
   }
