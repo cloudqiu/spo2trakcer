@@ -6,12 +6,17 @@
 
 pub mod checkpoint;
 pub mod measurement;
+pub mod pairing;
 pub mod reading;
 pub mod reconciliation;
 pub mod subject;
 
 pub use checkpoint::{CheckpointId, CheckpointKey};
 pub use measurement::{HeartRate, Measurement, MeasurementError, SpO2};
+pub use pairing::{
+    ClaimDecision, ClaimRefusal, DeviceOperation, DevicePrivilege, KnownDevice, PairingCode,
+    PairingQr, PAIRING_CODE_LIFETIME_SECONDS, PAIRING_QR_VERSION,
+};
 pub use reading::{ReadingRevision, RevisionError};
 pub use reconciliation::{
     AcceptedReading, AcceptedSource, Candidate, CandidateError, Checkpoint, CheckpointOutcome,

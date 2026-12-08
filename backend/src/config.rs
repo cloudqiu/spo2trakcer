@@ -5,6 +5,7 @@ const DEFAULT_BIND_ADDRESS: &str = "127.0.0.1:8080";
 const DEFAULT_DATABASE_PATH: &str = "data/spo2-tracker.sqlite3";
 const DEFAULT_LOG_FILTER: &str = "info";
 const DEFAULT_ADMIN_USERNAME: &str = "operator";
+const DEFAULT_SUBJECT_TIME_ZONE: &str = "UTC";
 const MINIMUM_PASSWORD_LENGTH: usize = 12;
 
 /// The service configuration, read from the environment.
@@ -16,6 +17,7 @@ pub struct ServerConfig {
     log_filter: String,
     admin_username: String,
     admin_password: Option<String>,
+    subject_time_zone: String,
 }
 
 impl ServerConfig {
@@ -51,6 +53,11 @@ impl ServerConfig {
             lookup("SPO2_LOG_FILTER").unwrap_or_else(|| DEFAULT_LOG_FILTER.to_string());
         let admin_username =
             lookup("SPO2_ADMIN_USERNAME").unwrap_or_else(|| DEFAULT_ADMIN_USERNAME.to_string());
+        let subject_time_zone = lookup("SPO2_SUBJECT_TIME_ZONE")
+            .unwrap_or_else(|| DEFAULT_SUBJECT_TIME_ZONE.to_string());
+        if subject_time_zone.parse::<chrono_tz::Tz>().is_err() {
+            return Err(ConfigError::InvalidSubjectTimeZone(subject_time_zone));
+        }
         let admin_password = lookup("SPO2_ADMIN_PASSWORD");
         if let Some(password) = &admin_password {
             let length = password.chars().count();
@@ -65,6 +72,7 @@ impl ServerConfig {
             log_filter,
             admin_username,
             admin_password,
+            subject_time_zone,
         })
     }
 
@@ -88,6 +96,21 @@ impl ServerConfig {
     /// The name the operator signs in with.
     pub fn admin_username(&self) -> &str {
         &self.admin_username
+    }
+
+    /// The time zone of the subject, which decides the tracking day of a reading.
+    pub fn subject_time_zone(&self) -> &str {
+        &self.subject_time_zone
+    }
+
+    /// The base URL the phones and the dashboard are told to reach.
+    pub fn advertised_endpoint(&self) -> String {
+        let port = self.bind_address.port();
+        if port == 443 {
+            format!("https://{}/api/v1", self.advertised_host)
+        } else {
+            format!("https://{}:{}/api/v1", self.advertised_host, port)
+        }
     }
 
     /// The operator password, when one is configured.
@@ -114,6 +137,7 @@ fn is_unspecified(host: &str) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConfigError {
     InvalidBindAddress(String),
+    InvalidSubjectTimeZone(String),
     MissingAdvertisedHost,
     WeakAdminPassword { length: usize },
 }
@@ -127,6 +151,10 @@ impl std::fmt::Display for ConfigError {
                     "the bind address '{value}' is not a valid socket address"
                 )
             }
+            ConfigError::InvalidSubjectTimeZone(value) => write!(
+                formatter,
+                "the subject time zone '{value}' is not an IANA time zone"
+            ),
             ConfigError::MissingAdvertisedHost => write!(
                 formatter,
                 "the advertised host has to be set when the listener binds every address"
@@ -158,6 +186,7 @@ mod tests {
         assert_eq!(config.log_filter(), DEFAULT_LOG_FILTER);
         assert_eq!(config.admin_username(), DEFAULT_ADMIN_USERNAME);
         assert_eq!(config.admin_password(), None);
+        assert_eq!(config.subject_time_zone(), DEFAULT_SUBJECT_TIME_ZONE);
     }
 
     #[test]
@@ -169,6 +198,7 @@ mod tests {
             ("SPO2_ADVERTISED_HOST", "192.168.1.42".to_string()),
             ("SPO2_ADMIN_USERNAME", "carer".to_string()),
             ("SPO2_ADMIN_PASSWORD", "correct horse battery".to_string()),
+            ("SPO2_SUBJECT_TIME_ZONE", "Asia/Shanghai".to_string()),
         ]
         .into_iter()
         .collect();
@@ -181,6 +211,7 @@ mod tests {
         assert_eq!(config.log_filter(), "debug");
         assert_eq!(config.admin_username(), "carer");
         assert_eq!(config.admin_password(), Some("correct horse battery"));
+        assert_eq!(config.subject_time_zone(), "Asia/Shanghai");
     }
 
     #[test]
@@ -202,6 +233,32 @@ mod tests {
         })
         .expect_err("a short password");
         assert_eq!(error, ConfigError::WeakAdminPassword { length: 5 });
+    }
+
+    #[test]
+    fn refuses_an_unknown_subject_time_zone() {
+        let error = ServerConfig::from_lookup(|key| {
+            (key == "SPO2_SUBJECT_TIME_ZONE").then(|| "Middle Earth".to_string())
+        })
+        .expect_err("an unknown time zone");
+        assert_eq!(
+            error,
+            ConfigError::InvalidSubjectTimeZone("Middle Earth".to_string())
+        );
+    }
+
+    #[test]
+    fn the_endpoint_follows_the_advertised_host_and_the_port() {
+        let config = ServerConfig::from_lookup(|key| match key {
+            "SPO2_ADVERTISED_HOST" => Some("192.168.1.42".to_string()),
+            "SPO2_BIND_ADDRESS" => Some("0.0.0.0:8443".to_string()),
+            _ => None,
+        })
+        .expect("valid values");
+        assert_eq!(
+            config.advertised_endpoint(),
+            "https://192.168.1.42:8443/api/v1"
+        );
     }
 
     #[test]

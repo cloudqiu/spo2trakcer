@@ -368,6 +368,10 @@ components:
       properties:
         pairing_code: { $ref: '#/components/schemas/PairingCode' }
         device_label: { type: string, minLength: 1, maxLength: 80 }
+        device_id:
+          type: string
+          format: uuid
+          description: The device the phone already holds. With it the phone gets that device back with a fresh credential instead of a second one.
     DeviceEnrollment:
       type: object
       additionalProperties: false

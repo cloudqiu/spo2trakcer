@@ -8,9 +8,12 @@ use std::io::BufReader;
 use std::net::IpAddr;
 use std::sync::Arc;
 
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine;
 use chrono::{DateTime, Duration, Utc};
 use rcgen::{CertificateParams, DistinguishedName, DnType, Ia5String, KeyPair, SanType};
 use rustls::pki_types::CertificateDer;
+use sha2::{Digest, Sha256};
 use time::{Duration as TimeDuration, OffsetDateTime};
 
 use crate::application::ports::StoredCertificate;
@@ -78,6 +81,17 @@ pub fn issue_certificate(
         issued_at: now,
         expires_at: now + Duration::days(CERTIFICATE_LIFETIME_DAYS),
     })
+}
+
+/// The fingerprint of the public key of the backend.
+///
+/// The phone compares it with the fingerprint of the code it enrolled with, so it can
+/// tell a new address of the same backend from another backend.
+pub fn server_key_fingerprint(private_key_pem: &str) -> Result<String, TlsError> {
+    let key_pair =
+        KeyPair::from_pem(private_key_pem).map_err(|error| TlsError::Key(error.to_string()))?;
+    let digest = Sha256::digest(key_pair.public_key_der());
+    Ok(URL_SAFE_NO_PAD.encode(digest))
 }
 
 /// Builds the rustls configuration of the listener.

@@ -98,6 +98,124 @@ pub trait IdentityStore: Send + Sync {
     ) -> BoxFuture<Result<(), StorageFailure>>;
 }
 
+/// A pairing code the operator issued.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredPairingCode {
+    pub id: String,
+    pub code_hash: String,
+    pub created_at: DateTime<Utc>,
+    pub expires_at: DateTime<Utc>,
+    pub claimed_at: Option<DateTime<Utc>>,
+    pub claimed_device_id: Option<String>,
+}
+
+/// A device that is paired with the subject.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredDevice {
+    pub id: String,
+    pub subject_id: String,
+    pub label: String,
+    pub upload_token_hash: String,
+    pub created_at: DateTime<Utc>,
+    pub revoked_at: Option<DateTime<Utc>>,
+}
+
+/// The subject that the devices share.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredSubject {
+    pub id: String,
+    pub tracking_time_zone: String,
+    pub created_at: DateTime<Utc>,
+}
+
+/// Keeps the pairing codes, the paired devices and the subject.
+pub trait DeviceStore: Send + Sync {
+    fn save_pairing_code(&self, code: StoredPairingCode) -> BoxFuture<Result<(), StorageFailure>>;
+
+    fn load_pairing_code(
+        &self,
+        code_hash: String,
+    ) -> BoxFuture<Result<Option<StoredPairingCode>, StorageFailure>>;
+
+    /// Uses a code once and reports whether it was still free.
+    fn claim_pairing_code(
+        &self,
+        code_id: String,
+        claimed_at: DateTime<Utc>,
+        device_id: String,
+    ) -> BoxFuture<Result<bool, StorageFailure>>;
+
+    fn save_device(&self, device: StoredDevice) -> BoxFuture<Result<(), StorageFailure>>;
+
+    fn load_device(
+        &self,
+        device_id: String,
+    ) -> BoxFuture<Result<Option<StoredDevice>, StorageFailure>>;
+
+    /// Revokes a device and reports whether it was still active.
+    fn revoke_device(
+        &self,
+        device_id: String,
+        revoked_at: DateTime<Utc>,
+    ) -> BoxFuture<Result<bool, StorageFailure>>;
+
+    fn load_subject(&self) -> BoxFuture<Result<Option<StoredSubject>, StorageFailure>>;
+
+    fn save_subject(&self, subject: StoredSubject) -> BoxFuture<Result<(), StorageFailure>>;
+}
+
+impl<T> DeviceStore for std::sync::Arc<T>
+where
+    T: DeviceStore + ?Sized,
+{
+    fn save_pairing_code(&self, code: StoredPairingCode) -> BoxFuture<Result<(), StorageFailure>> {
+        (**self).save_pairing_code(code)
+    }
+
+    fn load_pairing_code(
+        &self,
+        code_hash: String,
+    ) -> BoxFuture<Result<Option<StoredPairingCode>, StorageFailure>> {
+        (**self).load_pairing_code(code_hash)
+    }
+
+    fn claim_pairing_code(
+        &self,
+        code_id: String,
+        claimed_at: DateTime<Utc>,
+        device_id: String,
+    ) -> BoxFuture<Result<bool, StorageFailure>> {
+        (**self).claim_pairing_code(code_id, claimed_at, device_id)
+    }
+
+    fn save_device(&self, device: StoredDevice) -> BoxFuture<Result<(), StorageFailure>> {
+        (**self).save_device(device)
+    }
+
+    fn load_device(
+        &self,
+        device_id: String,
+    ) -> BoxFuture<Result<Option<StoredDevice>, StorageFailure>> {
+        (**self).load_device(device_id)
+    }
+
+    fn revoke_device(
+        &self,
+        device_id: String,
+        revoked_at: DateTime<Utc>,
+    ) -> BoxFuture<Result<bool, StorageFailure>> {
+        (**self).revoke_device(device_id, revoked_at)
+    }
+
+    fn load_subject(&self) -> BoxFuture<Result<Option<StoredSubject>, StorageFailure>> {
+        (**self).load_subject()
+    }
+
+    fn save_subject(&self, subject: StoredSubject) -> BoxFuture<Result<(), StorageFailure>> {
+        (**self).save_subject(subject)
+    }
+}
+
 /// Keeps the operator credential and its sessions.
 pub trait SessionStore: Send + Sync {
     fn load_operator(

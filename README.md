@@ -58,6 +58,7 @@ The service speaks HTTPS only. It issues its own certificate for the address it 
 | `SPO2_LOG_FILTER` | The tracing filter, `info` by default. |
 | `SPO2_ADMIN_USERNAME` | The name the operator signs in with, `operator` by default. |
 | `SPO2_ADMIN_PASSWORD` | The operator password, at least twelve characters. Without it the dashboard stays closed. |
+| `SPO2_SUBJECT_TIME_ZONE` | The IANA time zone of the tracked person, `UTC` by default. It decides which day a reading belongs to. |
 
 The service creates the database file and its directory when they are missing.
 

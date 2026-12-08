@@ -13,7 +13,10 @@ use axum::routing::get;
 use axum::{Json, Router};
 use serde::Serialize;
 
-use crate::application::ports::{Clock, IdentityStore, Readiness, ReadinessProbe, SessionStore};
+use crate::application::pairing::PairingError;
+use crate::application::ports::{
+    Clock, DeviceStore, IdentityStore, Readiness, ReadinessProbe, SessionStore,
+};
 
 pub mod admin;
 pub mod device;
@@ -46,9 +49,43 @@ pub fn api_router(state: ApiState) -> Router {
 pub struct ApiState {
     pub sessions: Arc<dyn SessionStore>,
     pub identities: Arc<dyn IdentityStore>,
+    pub devices: Arc<dyn DeviceStore>,
+    /// The base URL the phones and the dashboard are told to reach.
+    pub endpoint: String,
+    /// The fingerprint of the public key of the backend.
+    pub server_key_sha256: String,
     /// Whether an operator credential is configured at all.
     pub admin_enabled: bool,
     pub clock: Arc<dyn Clock>,
+}
+
+/// Answers for a failure of the pairing use cases.
+pub fn pairing_failure(failure: PairingError) -> Response {
+    match failure {
+        PairingError::CodeUnavailable => problem(
+            StatusCode::CONFLICT,
+            "pairing_code_unavailable",
+            Some("the pairing code was already claimed or it expired".to_string()),
+        ),
+        PairingError::UnknownDevice => problem(
+            StatusCode::BAD_REQUEST,
+            "invalid_request",
+            Some("the device is unknown".to_string()),
+        ),
+        PairingError::RevokedDevice => problem(
+            StatusCode::BAD_REQUEST,
+            "invalid_request",
+            Some("the device was revoked".to_string()),
+        ),
+        PairingError::InvalidRequest(detail) => {
+            problem(StatusCode::BAD_REQUEST, "invalid_request", Some(detail))
+        }
+        PairingError::Storage(failure) => problem(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "temporarily_unavailable",
+            Some(failure.reason),
+        ),
+    }
 }
 
 /// The problem body every failed request returns.

@@ -10,6 +10,11 @@
     "pairing_code": "example_pairing_code_v1",
     "device_label": "Caregiver phone A"
   },
+  "reconnect_request": {
+    "pairing_code": "example_pairing_code_v2",
+    "device_label": "Caregiver phone A",
+    "device_id": "20000000-0000-4000-8000-000000000001"
+  },
   "response": {
     "subject_id": "10000000-0000-4000-8000-000000000001",
     "subject_time_zone": "Asia/Shanghai",

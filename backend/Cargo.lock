@@ -1622,6 +1622,7 @@ dependencies = [
  "argon2",
  "axum",
  "axum-server",
+ "base64",
  "chrono",
  "chrono-tz",
  "rand_core",

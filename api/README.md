@@ -10,6 +10,16 @@ When the same backend moves to a new IP, a fresh QR with the same public key can
 
 The upload API derives the subject and device from the bearer token. Operator routes use a separate browser session and require a session-bound CSRF token for writes.
 
+## Pairing codes
+
+The operator issues a code with `POST /api/v1/admin/pairing-codes` and renders the answer as a QR code. The payload carries the LAN endpoint, the fingerprint of the server key, the code itself and the moment the code expires. The code lives five minutes and is used once: a second claim of the same code answers 409 `pairing_code_unavailable`, and so does a claim after the expiry.
+
+A phone claims the code with `POST /api/v1/pairing/claims` and receives the subject, its time zone, the device id and the upload token. The credential only covers the ingestion of readings; it never opens the health data of the subject, the review of a checkpoint or the pairing of another phone.
+
+A phone that already holds a device sends its `device_id` with the claim. It then gets that device back with a fresh credential instead of a second device, so a fresh QR after a change of the LAN address reconnects the phone without duplicating it. A revoked device does not come back this way; the operator pairs it again.
+
+The operator revokes a device with `DELETE /api/v1/admin/devices/{device_id}`. The history of its readings stays.
+
 ## Operator session
 
 The dashboard signs in with `POST /api/v1/admin/sessions`. The service answers with the `tracker_session` cookie, which is HttpOnly, SameSite=Strict and Secure, and with the write token in the body. Every operator request carries the cookie, and every operator write also sends the write token in the `X-CSRF-Token` header, so a page that is not the dashboard cannot act for the operator. `DELETE /api/v1/admin/session` ends the session and clears the cookie. A path under `/admin` that has no route answers like a refused session, so the operator routes cannot be mapped from the outside.

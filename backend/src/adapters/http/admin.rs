@@ -5,15 +5,16 @@
 //! the operator. A path that has no route yet answers like a refused session, so an
 //! unauthenticated client cannot learn which operator routes exist.
 
-use axum::extract::State;
+use axum::extract::{Path, State};
 use axum::http::{header, HeaderMap, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 
-use crate::adapters::http::{problem, ApiState};
+use crate::adapters::http::{pairing_failure, problem, ApiState};
 use crate::application::auth;
+use crate::application::pairing::Pairing;
 use crate::application::ports::StoredSession;
 
 /// The name of the cookie that carries the session.
@@ -35,6 +36,8 @@ pub fn router(state: ApiState) -> Router {
     Router::new()
         .route("/sessions", post(sign_in))
         .route("/session", delete(sign_out))
+        .route("/pairing-codes", post(issue_pairing_code))
+        .route("/devices/{device_id}", delete(revoke_device))
         .fallback(unknown_path)
         .with_state(state)
 }
@@ -147,6 +150,76 @@ async fn sign_out(State(state): State<ApiState>, headers: HeaderMap, method: Met
         .headers_mut()
         .insert(header::SET_COOKIE, cleared_cookie().parse().unwrap());
     response
+}
+
+/// The pairing payload the dashboard renders as a QR code.
+#[derive(Serialize)]
+pub struct PairingQrBody {
+    pub version: u8,
+    pub endpoint: String,
+    pub server_key_sha256: String,
+    pub pairing_code: String,
+    pub expires_at: String,
+}
+
+/// Issues a short-lived pairing code for the dashboard.
+async fn issue_pairing_code(
+    State(state): State<ApiState>,
+    headers: HeaderMap,
+    method: Method,
+) -> Response {
+    if let Err(refusal) = require_session(&state, &headers, &method).await {
+        return refusal;
+    }
+
+    let pairing = Pairing::new(state.devices.clone());
+    let qr = match pairing
+        .issue_code(
+            state.endpoint.clone(),
+            state.server_key_sha256.clone(),
+            state.clock.now(),
+        )
+        .await
+    {
+        Ok(qr) => qr,
+        Err(failure) => return pairing_failure(failure),
+    };
+
+    let body = Json(PairingQrBody {
+        version: qr.version(),
+        endpoint: qr.endpoint().to_string(),
+        server_key_sha256: qr.server_key_sha256().to_string(),
+        pairing_code: qr.pairing_code().to_string(),
+        expires_at: qr.expires_at().to_rfc3339(),
+    });
+    let mut response = (StatusCode::CREATED, body).into_response();
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
+    response
+}
+
+/// Revokes the credential of a device and keeps its history.
+async fn revoke_device(
+    State(state): State<ApiState>,
+    Path(device_id): Path<String>,
+    headers: HeaderMap,
+    method: Method,
+) -> Response {
+    if let Err(refusal) = require_session(&state, &headers, &method).await {
+        return refusal;
+    }
+
+    let pairing = Pairing::new(state.devices.clone());
+    match pairing.revoke(&device_id, state.clock.now()).await {
+        Ok(true) => StatusCode::NO_CONTENT.into_response(),
+        Ok(false) => problem(
+            StatusCode::NOT_FOUND,
+            "not_found",
+            Some("the device is unknown".to_string()),
+        ),
+        Err(failure) => pairing_failure(failure),
+    }
 }
 
 /// Answers for an operator path that has no route.

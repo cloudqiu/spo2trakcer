@@ -4,14 +4,15 @@ use std::time::Duration;
 use axum_server::tls_rustls::RustlsConfig;
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use spo2_tracker_backend::adapters::http::{api_router, router, ApiState};
+use spo2_tracker_backend::adapters::persistence::devices::SqliteDeviceStore;
 use spo2_tracker_backend::adapters::persistence::identity::SqliteIdentityStore;
 use spo2_tracker_backend::adapters::persistence::sessions::SqliteSessionStore;
 use spo2_tracker_backend::adapters::persistence::{SqliteReadinessProbe, Store};
 use spo2_tracker_backend::adapters::tls;
 use spo2_tracker_backend::application::auth;
 use spo2_tracker_backend::application::ports::{
-    Clock, IdentityStore, SessionStore, StoredCertificate, StoredIdentity, StoredOperator,
-    SystemClock,
+    Clock, DeviceStore, IdentityStore, SessionStore, StoredCertificate, StoredIdentity,
+    StoredOperator, StoredSubject, SystemClock,
 };
 use spo2_tracker_backend::{config::ServerConfig, telemetry};
 use uuid::Uuid;
@@ -27,6 +28,7 @@ async fn main() -> Result<(), Failure> {
     let clock = SystemClock;
     let identity_store = SqliteIdentityStore::new(store.pool().clone());
     let session_store = SqliteSessionStore::new(store.pool().clone());
+    let device_store = SqliteDeviceStore::new(store.pool().clone());
 
     let identity = ensure_identity(&identity_store, clock.now()).await?;
     let certificate = ensure_certificate(
@@ -37,10 +39,14 @@ async fn main() -> Result<(), Failure> {
     )
     .await?;
     let admin_enabled = ensure_operator(&session_store, &config, clock.now()).await?;
+    ensure_subject(&device_store, &config, clock.now()).await?;
 
     let api_state = ApiState {
         sessions: Arc::new(session_store),
         identities: Arc::new(identity_store),
+        devices: Arc::new(device_store),
+        endpoint: config.advertised_endpoint(),
+        server_key_sha256: tls::server_key_fingerprint(&identity.private_key_pem)?,
         admin_enabled,
         clock: Arc::new(clock),
     };
@@ -115,6 +121,30 @@ async fn ensure_certificate(
         "the certificate for the advertised address was issued"
     );
     Ok(certificate)
+}
+
+/// Makes sure the shared subject exists, so a phone can be paired with it.
+async fn ensure_subject(
+    store: &SqliteDeviceStore,
+    config: &ServerConfig,
+    now: DateTime<Utc>,
+) -> Result<StoredSubject, Failure> {
+    if let Some(subject) = store.load_subject().await? {
+        return Ok(subject);
+    }
+
+    let subject = StoredSubject {
+        id: Uuid::new_v4().to_string(),
+        tracking_time_zone: config.subject_time_zone().to_string(),
+        created_at: now,
+    };
+    store.save_subject(subject.clone()).await?;
+    tracing::info!(
+        subject_id = %subject.id,
+        tracking_time_zone = %subject.tracking_time_zone,
+        "the shared subject was created"
+    );
+    Ok(subject)
 }
 
 /// Keeps the operator credential in step with the configured password.

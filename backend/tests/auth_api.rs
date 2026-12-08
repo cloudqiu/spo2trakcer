@@ -8,6 +8,7 @@ use axum::Router;
 use tower::ServiceExt;
 
 use spo2_tracker_backend::adapters::http::{api_router, ApiState};
+use spo2_tracker_backend::adapters::persistence::devices::SqliteDeviceStore;
 use spo2_tracker_backend::adapters::persistence::identity::SqliteIdentityStore;
 use spo2_tracker_backend::adapters::persistence::sessions::SqliteSessionStore;
 use spo2_tracker_backend::adapters::persistence::Store;
@@ -50,6 +51,9 @@ async fn api_with_admin() -> Router {
         api_router(ApiState {
             sessions: Arc::new(sessions),
             identities: Arc::new(identities),
+            devices: Arc::new(SqliteDeviceStore::new(store.pool().clone())),
+            endpoint: "https://127.0.0.1:8443/api/v1".to_string(),
+            server_key_sha256: "RBNvo1WzZ4oRRq0W9-hknpT7T8If536DEMBg9hyq_4o".to_string(),
             admin_enabled: true,
             clock: Arc::new(SystemClock),
         }),
@@ -64,6 +68,9 @@ async fn api_without_admin() -> Router {
         api_router(ApiState {
             sessions: Arc::new(SqliteSessionStore::new(store.pool().clone())),
             identities: Arc::new(SqliteIdentityStore::new(store.pool().clone())),
+            devices: Arc::new(SqliteDeviceStore::new(store.pool().clone())),
+            endpoint: "https://127.0.0.1:8443/api/v1".to_string(),
+            server_key_sha256: "RBNvo1WzZ4oRRq0W9-hknpT7T8If536DEMBg9hyq_4o".to_string(),
             admin_enabled: false,
             clock: Arc::new(SystemClock),
         }),

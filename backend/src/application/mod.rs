@@ -4,6 +4,7 @@
 //! implement those ports, so this layer never mentions HTTP or SQLx.
 
 pub mod auth;
+pub mod pairing;
 pub mod ports;
 pub mod readiness;
 
