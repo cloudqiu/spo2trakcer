@@ -10,6 +10,14 @@ When the same backend moves to a new IP, a fresh QR with the same public key can
 
 The upload API derives the subject and device from the bearer token. Operator routes use a separate browser session and require a session-bound CSRF token for writes.
 
+## Operator session
+
+The dashboard signs in with `POST /api/v1/admin/sessions`. The service answers with the `tracker_session` cookie, which is HttpOnly, SameSite=Strict and Secure, and with the write token in the body. Every operator request carries the cookie, and every operator write also sends the write token in the `X-CSRF-Token` header, so a page that is not the dashboard cannot act for the operator. `DELETE /api/v1/admin/session` ends the session and clears the cookie. A path under `/admin` that has no route answers like a refused session, so the operator routes cannot be mapped from the outside.
+
+The operator password comes from the `SPO2_ADMIN_PASSWORD` environment variable and needs at least twelve characters. Without it the dashboard stays closed and the sign-in answers 503. The service keeps only the argon2id hash of the password, and only the hashes of the session and write tokens.
+
+`GET /api/v1/instance` returns the identity of this backend. A phone compares it with the identity it enrolled with and refuses a different instance. The identity and its key live in the database, so a new container with the same database keeps the same identity and a new LAN address only changes the certificate.
+
 ## Upload and retries
 
 - Send at most 100 revisions per request. The server returns one receipt per revision in the same order after committing the batch's valid changes. A malformed request body or repeated reading ID and revision within the batch returns HTTP 400 with no writes. An HTTP failure or missing receipt leaves the affected revisions pending for retry.
@@ -51,4 +59,5 @@ The JSON fixtures use synthetic data. They group wire bodies by scenario so both
 | [Upload](fixtures/upload.json) | Submit `request` (`ReadingBatch`). The first response is `first_response` (`UploadResult`). Retrying the same request yields `retry_response`. |
 | [Out-of-order revision](fixtures/upload-out-of-order.json) | After `current_request` is stored, send `late_request`. Its `late_response` acknowledges the older revision without replacing the active candidate. |
 | [Conflict review](fixtures/review.json) | `list` is a `ConflictList` and `checkpoint` is a `CheckpointView`. Each entry in `requests` is an independent `ReviewRequest` for that snapshot. In a separate run, upload the second device's `intervening_upload` (`ReadingBatch`), then submit the original keep request and expect `stale_response` (`Problem`). |
+| [Operator session](fixtures/session.json) | `request` matches `SignInRequest` and `response` matches `OperatorSession`. The session cookie is set with the response. |
 | [Trends](fixtures/trends.json) | A `TrendSeries` demonstrating an accepted device reading, all three gap states, and a manual replacement. |

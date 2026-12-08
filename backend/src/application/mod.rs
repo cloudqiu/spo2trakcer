@@ -3,6 +3,7 @@
 //! Application code coordinates the domain through ports it declares itself. Adapters
 //! implement those ports, so this layer never mentions HTTP or SQLx.
 
+pub mod auth;
 pub mod ports;
 pub mod readiness;
 

@@ -12,6 +12,52 @@ servers:
       port:
         default: '8443'
 paths:
+  /admin/sessions:
+    post:
+      operationId: signIn
+      summary: Open an operator session for the dashboard
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SignInRequest' }
+      responses:
+        '200':
+          description: The session cookie is set and the write token is returned. Send Cache-Control no-store.
+          headers:
+            Set-Cookie:
+              schema: { type: string }
+              description: The tracker_session cookie. It is HttpOnly, SameSite=Strict and Secure.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OperatorSession' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /admin/session:
+    delete:
+      operationId: signOut
+      summary: End the operator session
+      security:
+        - adminSession: []
+          csrfToken: []
+      responses:
+        '204':
+          description: The session ended and the cookie was cleared.
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /instance:
+    get:
+      operationId: getInstance
+      summary: Read the identity of this backend
+      security: []
+      responses:
+        '200':
+          description: The instance identity a phone compares with the one it enrolled with.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InstanceInfo' }
+        '503': { $ref: '#/components/responses/Unavailable' }
   /admin/pairing-codes:
     post:
       operationId: createPairingCode
@@ -241,6 +287,33 @@ components:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
   schemas:
+    SignInRequest:
+      type: object
+      required: [username, password]
+      properties:
+        username:
+          type: string
+        password:
+          type: string
+          format: password
+    OperatorSession:
+      type: object
+      required: [csrf_token, expires_at]
+      properties:
+        csrf_token:
+          type: string
+          description: The session-bound token that every operator write has to send.
+        expires_at:
+          type: string
+          format: date-time
+    InstanceInfo:
+      type: object
+      required: [instance_id]
+      properties:
+        instance_id:
+          type: string
+          format: uuid
+          description: The identity of this backend. It survives a restart and a new container.
     Uuid:
       type: string
       format: uuid

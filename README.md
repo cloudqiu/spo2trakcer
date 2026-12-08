@@ -46,7 +46,20 @@ cargo test --workspace
 cargo run
 ```
 
-`Cargo.lock` pins the dependency versions. `cargo run` starts the service on `127.0.0.1:8080` and serves `GET /health` for liveness and `GET /ready` for readiness. Configuration comes from `SPO2_BIND_ADDRESS`, `SPO2_DATABASE_PATH`, and `SPO2_LOG_FILTER`.
+`Cargo.lock` pins the dependency versions. `cargo run` starts the service on `127.0.0.1:8080` and serves `GET /health` for liveness and `GET /ready` for readiness.
+
+The service speaks HTTPS only. It issues its own certificate for the address it advertises, so a phone can check that it reached the backend it was told to trust, and it keeps that identity in the database, so a new container with the same database keeps it.
+
+| Variable | Meaning |
+| --- | --- |
+| `SPO2_BIND_ADDRESS` | The address the listener binds, `127.0.0.1:8080` by default. |
+| `SPO2_ADVERTISED_HOST` | The host the phones and the dashboard are told to reach. It follows the bind address and has to be the LAN address of the machine. |
+| `SPO2_DATABASE_PATH` | The SQLite file, `data/spo2-tracker.sqlite3` by default. |
+| `SPO2_LOG_FILTER` | The tracing filter, `info` by default. |
+| `SPO2_ADMIN_USERNAME` | The name the operator signs in with, `operator` by default. |
+| `SPO2_ADMIN_PASSWORD` | The operator password, at least twelve characters. Without it the dashboard stays closed. |
+
+The service creates the database file and its directory when they are missing.
 
 The domain crate compiles on its own, so the rules never depend on the transport or the database:
 

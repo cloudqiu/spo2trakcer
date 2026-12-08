@@ -4,6 +4,9 @@
 //! service serves a request. The tables hold facts, and the outcome of a checkpoint is
 //! derived from its current candidates and its decisions by the domain rules.
 
+pub mod identity;
+pub mod sessions;
+
 use std::future::Future;
 use std::path::Path;
 use std::time::Duration;

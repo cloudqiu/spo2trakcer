@@ -4,13 +4,18 @@ use std::path::PathBuf;
 const DEFAULT_BIND_ADDRESS: &str = "127.0.0.1:8080";
 const DEFAULT_DATABASE_PATH: &str = "data/spo2-tracker.sqlite3";
 const DEFAULT_LOG_FILTER: &str = "info";
+const DEFAULT_ADMIN_USERNAME: &str = "operator";
+const MINIMUM_PASSWORD_LENGTH: usize = 12;
 
 /// The service configuration, read from the environment.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServerConfig {
     bind_address: SocketAddr,
+    advertised_host: String,
     database_path: PathBuf,
     log_filter: String,
+    admin_username: String,
+    admin_password: Option<String>,
 }
 
 impl ServerConfig {
@@ -29,20 +34,39 @@ impl ServerConfig {
         let bind_address = bind_address
             .parse()
             .map_err(|_| ConfigError::InvalidBindAddress(bind_address.clone()))?;
+        let advertised_host = lookup("SPO2_ADVERTISED_HOST")
+            .unwrap_or_else(|| default_advertised_host(&bind_address));
         let database_path = lookup("SPO2_DATABASE_PATH")
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from(DEFAULT_DATABASE_PATH));
         let log_filter =
             lookup("SPO2_LOG_FILTER").unwrap_or_else(|| DEFAULT_LOG_FILTER.to_string());
-        Ok(Self {
+        let admin_username =
+            lookup("SPO2_ADMIN_USERNAME").unwrap_or_else(|| DEFAULT_ADMIN_USERNAME.to_string());
+        let admin_password = lookup("SPO2_ADMIN_PASSWORD");
+        if let Some(password) = &admin_password {
+            let length = password.chars().count();
+            if length < MINIMUM_PASSWORD_LENGTH {
+                return Err(ConfigError::WeakAdminPassword { length });
+            }
+        }
+        Ok(ServerConfig {
             bind_address,
+            advertised_host,
             database_path,
             log_filter,
+            admin_username,
+            admin_password,
         })
     }
 
     pub fn bind_address(&self) -> SocketAddr {
         self.bind_address
+    }
+
+    /// The host the phones and the dashboard are told to reach.
+    pub fn advertised_host(&self) -> &str {
+        &self.advertised_host
     }
 
     pub fn database_path(&self) -> &PathBuf {
@@ -52,12 +76,30 @@ impl ServerConfig {
     pub fn log_filter(&self) -> &str {
         &self.log_filter
     }
+
+    /// The name the operator signs in with.
+    pub fn admin_username(&self) -> &str {
+        &self.admin_username
+    }
+
+    /// The operator password, when one is configured.
+    ///
+    /// Without a password the dashboard stays closed: the sign-in refuses every request.
+    pub fn admin_password(&self) -> Option<&str> {
+        self.admin_password.as_deref()
+    }
+}
+
+/// The address the service falls back to when none is advertised.
+fn default_advertised_host(bind_address: &SocketAddr) -> String {
+    bind_address.ip().to_string()
 }
 
 /// Why the configuration was rejected.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConfigError {
     InvalidBindAddress(String),
+    WeakAdminPassword { length: usize },
 }
 
 impl std::fmt::Display for ConfigError {
@@ -69,6 +111,10 @@ impl std::fmt::Display for ConfigError {
                     "the bind address '{value}' is not a valid socket address"
                 )
             }
+            ConfigError::WeakAdminPassword { length } => write!(
+                formatter,
+                "the operator password needs at least {MINIMUM_PASSWORD_LENGTH} characters, got {length}"
+            ),
         }
     }
 }
@@ -84,11 +130,14 @@ mod tests {
     fn falls_back_to_the_defaults() {
         let config = ServerConfig::from_lookup(|_| None).expect("the defaults are valid");
         assert_eq!(config.bind_address().to_string(), DEFAULT_BIND_ADDRESS);
+        assert_eq!(config.advertised_host(), "127.0.0.1");
         assert_eq!(
             config.database_path(),
             &PathBuf::from(DEFAULT_DATABASE_PATH)
         );
         assert_eq!(config.log_filter(), DEFAULT_LOG_FILTER);
+        assert_eq!(config.admin_username(), DEFAULT_ADMIN_USERNAME);
+        assert_eq!(config.admin_password(), None);
     }
 
     #[test]
@@ -97,6 +146,9 @@ mod tests {
             ("SPO2_BIND_ADDRESS", "0.0.0.0:8443".to_string()),
             ("SPO2_DATABASE_PATH", "data/other.sqlite3".to_string()),
             ("SPO2_LOG_FILTER", "debug".to_string()),
+            ("SPO2_ADVERTISED_HOST", "192.168.1.42".to_string()),
+            ("SPO2_ADMIN_USERNAME", "carer".to_string()),
+            ("SPO2_ADMIN_PASSWORD", "correct horse battery".to_string()),
         ]
         .into_iter()
         .collect();
@@ -104,8 +156,11 @@ mod tests {
         let config =
             ServerConfig::from_lookup(|key| values.get(key).cloned()).expect("valid values");
         assert_eq!(config.bind_address().to_string(), "0.0.0.0:8443");
+        assert_eq!(config.advertised_host(), "192.168.1.42");
         assert_eq!(config.database_path(), &PathBuf::from("data/other.sqlite3"));
         assert_eq!(config.log_filter(), "debug");
+        assert_eq!(config.admin_username(), "carer");
+        assert_eq!(config.admin_password(), Some("correct horse battery"));
     }
 
     #[test]
@@ -118,5 +173,23 @@ mod tests {
             error,
             ConfigError::InvalidBindAddress("not-an-address".to_string())
         );
+    }
+
+    #[test]
+    fn rejects_a_short_operator_password() {
+        let error = ServerConfig::from_lookup(|key| {
+            (key == "SPO2_ADMIN_PASSWORD").then(|| "short".to_string())
+        })
+        .expect_err("a short password");
+        assert_eq!(error, ConfigError::WeakAdminPassword { length: 5 });
+    }
+
+    #[test]
+    fn the_advertised_host_follows_the_bind_address() {
+        let config = ServerConfig::from_lookup(|key| {
+            (key == "SPO2_BIND_ADDRESS").then(|| "192.168.1.42:8443".to_string())
+        })
+        .expect("a valid address");
+        assert_eq!(config.advertised_host(), "192.168.1.42");
     }
 }

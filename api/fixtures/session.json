@@ -1,0 +1,10 @@
+{
+  "request": {
+    "username": "operator",
+    "password": "correct horse battery"
+  },
+  "response": {
+    "csrf_token": "4f6b2c9a1d0e8735b5c4a29f61d8e073",
+    "expires_at": "2026-01-02T20:00:00Z"
+  }
+}

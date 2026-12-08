@@ -1,22 +1,153 @@
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum_server::tls_rustls::RustlsConfig;
+use chrono::{DateTime, Duration as ChronoDuration, Utc};
+use spo2_tracker_backend::adapters::http::{api_router, router, ApiState};
+use spo2_tracker_backend::adapters::persistence::identity::SqliteIdentityStore;
+use spo2_tracker_backend::adapters::persistence::sessions::SqliteSessionStore;
 use spo2_tracker_backend::adapters::persistence::{SqliteReadinessProbe, Store};
-use spo2_tracker_backend::{config::ServerConfig, router, telemetry};
+use spo2_tracker_backend::adapters::tls;
+use spo2_tracker_backend::application::auth;
+use spo2_tracker_backend::application::ports::{
+    Clock, IdentityStore, SessionStore, StoredCertificate, StoredIdentity, StoredOperator,
+    SystemClock,
+};
+use spo2_tracker_backend::{config::ServerConfig, telemetry};
+use uuid::Uuid;
+
+type Failure = Box<dyn std::error::Error + Send + Sync>;
 
 #[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+async fn main() -> Result<(), Failure> {
     let config = ServerConfig::from_env()?;
     telemetry::init(config.log_filter())?;
 
     let store = Store::open(config.database_path()).await?;
+    let clock = SystemClock;
+    let identity_store = SqliteIdentityStore::new(store.pool().clone());
+    let session_store = SqliteSessionStore::new(store.pool().clone());
+
+    let identity = ensure_identity(&identity_store, clock.now()).await?;
+    let certificate = ensure_certificate(
+        &identity_store,
+        &identity,
+        config.advertised_host(),
+        clock.now(),
+    )
+    .await?;
+    let admin_enabled = ensure_operator(&session_store, &config, clock.now()).await?;
+
+    let api_state = ApiState {
+        sessions: Arc::new(session_store),
+        identities: Arc::new(identity_store),
+        admin_enabled,
+        clock: Arc::new(clock),
+    };
+
     let probe = SqliteReadinessProbe::new(store.pool().clone());
-    let app = router(probe);
+    let app = router(probe).nest("/api/v1", api_router(api_state));
 
-    let listener = tokio::net::TcpListener::bind(config.bind_address()).await?;
-    tracing::info!(address = %listener.local_addr()?, "SpO₂ tracker backend listening");
+    let rustls = tls::rustls_config(&certificate.certificate_pem, &identity.private_key_pem)?;
+    let address = config.bind_address();
+    let handle = axum_server::Handle::new();
+    let server = axum_server::bind_rustls(address, RustlsConfig::from_config(rustls))
+        .handle(handle.clone())
+        .serve(app.into_make_service());
 
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
-        .await?;
+    tracing::info!(
+        address = %address,
+        advertised_host = %config.advertised_host(),
+        instance_id = %identity.instance_id,
+        "SpO₂ tracker backend listening"
+    );
+
+    tokio::select! {
+        result = server => result?,
+        _ = shutdown_signal() => {
+            handle.graceful_shutdown(Some(Duration::from_secs(5)));
+        }
+    }
     Ok(())
+}
+
+/// Loads the identity of this backend, creating it the first time.
+async fn ensure_identity(
+    store: &SqliteIdentityStore,
+    now: DateTime<Utc>,
+) -> Result<StoredIdentity, Failure> {
+    if let Some(identity) = store.load_identity().await? {
+        return Ok(identity);
+    }
+
+    let identity = StoredIdentity {
+        instance_id: Uuid::new_v4().to_string(),
+        private_key_pem: tls::new_private_key()?,
+        created_at: now,
+    };
+    store.save_identity(identity.clone()).await?;
+    tracing::info!(instance_id = %identity.instance_id, "the backend identity was created");
+    Ok(identity)
+}
+
+/// Loads the certificate for the advertised host, issuing it when it is missing or old.
+///
+/// The key belongs to the instance, so a new address keeps the same identity and only the
+/// certificate changes.
+async fn ensure_certificate(
+    store: &SqliteIdentityStore,
+    identity: &StoredIdentity,
+    host: &str,
+    now: DateTime<Utc>,
+) -> Result<StoredCertificate, Failure> {
+    if let Some(certificate) = store.load_certificate(host.to_string()).await? {
+        if certificate.expires_at > now + ChronoDuration::days(1) {
+            return Ok(certificate);
+        }
+    }
+
+    let certificate =
+        tls::issue_certificate(&identity.instance_id, host, &identity.private_key_pem, now)?;
+    store.save_certificate(certificate.clone()).await?;
+    tracing::info!(
+        subject_host = %certificate.subject_host,
+        expires_at = %certificate.expires_at,
+        "the certificate for the advertised address was issued"
+    );
+    Ok(certificate)
+}
+
+/// Keeps the operator credential in step with the configured password.
+async fn ensure_operator(
+    store: &SqliteSessionStore,
+    config: &ServerConfig,
+    now: DateTime<Utc>,
+) -> Result<bool, Failure> {
+    let Some(password) = config.admin_password() else {
+        tracing::warn!("no operator password is configured, the dashboard stays closed");
+        return Ok(false);
+    };
+
+    let stored = store
+        .load_operator(config.admin_username().to_string())
+        .await?;
+    let operator = match stored {
+        Some(operator) if auth::verify_password(&operator.password_hash, password) => operator,
+        _ => {
+            let operator = StoredOperator {
+                id: "primary".to_string(),
+                username: config.admin_username().to_string(),
+                password_hash: auth::hash_password(password)?,
+                updated_at: now,
+            };
+            store.save_operator(operator.clone()).await?;
+            tracing::info!("the operator credential was stored");
+            operator
+        }
+    };
+
+    tracing::info!(username = %operator.username, "the operator credential is ready");
+    Ok(true)
 }
 
 async fn shutdown_signal() {
@@ -34,6 +165,7 @@ async fn shutdown_signal() {
                 .recv()
                 .await;
         };
+
         tokio::select! {
             _ = ctrl_c => {}
             _ = terminate => {}

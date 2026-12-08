@@ -12,6 +12,6 @@ pub mod telemetry;
 
 pub use spo2_tracker_domain as domain;
 
-pub use adapters::http::router;
+pub use adapters::http::{api_router, router};
 pub use application::{CheckReadiness, Readiness, ReadinessProbe};
 pub use config::ServerConfig;
