@@ -396,8 +396,7 @@ impl Checkpoint {
     ///
     /// Candidates that agree on their values and their instant share one accepted
     /// reading, and candidates that differ need a review. The operator's decisions are not
-    /// part of this: the review flow applies them to the snapshot it loaded, so a
-    /// checkpoint that was discarded keeps that state until the operator changes it.
+    /// part of this: the review flow applies them to the snapshot it loaded.
     pub fn outcome_of(candidates: &[Candidate]) -> CheckpointOutcome {
         let Some(first) = candidates.first() else {
             return CheckpointOutcome::Missing;

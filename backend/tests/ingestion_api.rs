@@ -25,13 +25,19 @@ const USERNAME: &str = "operator";
 const FINGERPRINT: &str = "RBNvo1WzZ4oRRq0W9-hknpT7T8If536DEMBg9hyq_4o";
 const READING: &str = "30000000-0000-4000-8000-000000000001";
 const OTHER_READING: &str = "30000000-0000-4000-8000-000000000002";
+const THIRD_READING: &str = "30000000-0000-4000-8000-000000000003";
 const MORNING: &str = "2026-12-06";
 
 /// The versioned API with one operator, one identity and one subject.
 async fn harness() -> (Router, SqlitePool) {
     let store = Store::open_in_memory().await.expect("the migrations apply");
     let pool = store.pool().clone();
+    let app = api_with(store).await;
+    (app, pool)
+}
 
+/// The versioned API on the given store.
+async fn api_with(store: Store) -> Router {
     let sessions = SqliteSessionStore::new(store.pool().clone());
     let identities = SqliteIdentityStore::new(store.pool().clone());
     let devices = SqliteDeviceStore::new(store.pool().clone());
@@ -65,7 +71,7 @@ async fn harness() -> (Router, SqlitePool) {
         .await
         .expect("the subject is stored");
 
-    let app = Router::new().nest(
+    Router::new().nest(
         "/api/v1",
         api_router(ApiState {
             sessions: Arc::new(sessions),
@@ -77,9 +83,7 @@ async fn harness() -> (Router, SqlitePool) {
             admin_enabled: true,
             clock: Arc::new(SystemClock),
         }),
-    );
-
-    (app, pool)
+    )
 }
 
 /// Signs in and returns the session cookie and the write token.
@@ -215,6 +219,14 @@ async fn upload(
     let body = to_bytes(response.into_body(), 8192).await.unwrap();
     let value = serde_json::from_slice(&body).unwrap_or(serde_json::Value::Null);
     (status, value)
+}
+
+/// Reads the review version of the checkpoint.
+async fn review_version(pool: &SqlitePool) -> i64 {
+    sqlx::query_scalar("SELECT review_version FROM checkpoints LIMIT 1")
+        .fetch_one(pool)
+        .await
+        .expect("the checkpoint can be read")
 }
 
 /// Counts the rows of a table.
@@ -781,4 +793,97 @@ async fn a_malformed_body_is_refused() {
         .unwrap();
 
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn a_candidate_that_advances_moves_the_review_version() {
+    let (app, pool) = harness().await;
+    let (_, token) = pair(&app, "Caregiver phone A").await;
+
+    let (status, _) = upload(
+        &app,
+        &token,
+        batch(revision(
+            READING,
+            1,
+            "morning_quiet",
+            97.5,
+            67,
+            "2026-12-06T00:30:00Z",
+        )),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        review_version(&pool).await,
+        2,
+        "the first candidate moves the version of the checkpoint"
+    );
+
+    let (status, _) = upload(
+        &app,
+        &token,
+        serde_json::json!({
+            "readings": [
+                revision(
+                    OTHER_READING,
+                    1,
+                    "morning_quiet",
+                    96.5,
+                    67,
+                    "2026-12-06T00:30:00Z",
+                ),
+                revision(
+                    THIRD_READING,
+                    1,
+                    "morning_quiet",
+                    95.5,
+                    67,
+                    "2026-12-06T00:30:00Z",
+                )
+            ]
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        review_version(&pool).await,
+        4,
+        "every candidate that advances moves the version of the checkpoint"
+    );
+}
+
+#[tokio::test]
+async fn parallel_retries_are_acknowledged_without_a_duplicate() {
+    let path = std::env::temp_dir().join(format!("spo2-b06-{}.sqlite3", uuid::Uuid::new_v4()));
+    let store = Store::open(&path).await.expect("the database opens");
+    let pool = store.pool().clone();
+    let app = api_with(store).await;
+    let (_, token) = pair(&app, "Caregiver phone A").await;
+    let body = batch(revision(
+        READING,
+        1,
+        "morning_quiet",
+        97.5,
+        67,
+        "2026-12-06T00:30:00Z",
+    ));
+
+    let first = upload(&app, &token, body.clone());
+    let second = upload(&app, &token, body);
+    let (first, second) = tokio::join!(first, second);
+
+    assert_eq!(first.0, StatusCode::OK);
+    assert_eq!(second.0, StatusCode::OK);
+    assert_eq!(
+        count(&pool, "reading_revisions").await,
+        1,
+        "a parallel retry writes nothing twice"
+    );
+
+    drop(app);
+    drop(pool);
+    let _ = std::fs::remove_file(&path);
+    let _ = std::fs::remove_file(path.with_extension("sqlite3-wal"));
+    let _ = std::fs::remove_file(path.with_extension("sqlite3-shm"));
 }

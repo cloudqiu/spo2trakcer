@@ -12,7 +12,7 @@
 use std::collections::HashSet;
 
 use chrono::{DateTime, NaiveDate, SecondsFormat, Utc};
-use sqlx::{Row, SqlitePool, Transaction};
+use sqlx::{Row, SqliteConnection, SqlitePool};
 use uuid::Uuid;
 
 use spo2_tracker_domain::checkpoint::{CheckpointId, CheckpointKey};
@@ -144,71 +144,94 @@ impl IngestionStore for SqliteIngestionStore {
     fn ingest(&self, items: Vec<PreparedItem>) -> BoxFuture<Result<IngestResult, StorageFailure>> {
         let pool = self.pool.clone();
         Box::pin(async move {
-            let mut transaction = pool.begin().await.map_err(failure)?;
-            let mut receipts = Vec::with_capacity(items.len());
-            let mut touched: Vec<CheckpointKey> = Vec::new();
-            let mut advanced: Vec<CheckpointKey> = Vec::new();
+            let mut connection = pool.acquire().await.map_err(failure)?;
 
-            for item in items {
-                match item {
-                    PreparedItem::Rejected {
-                        reading_id,
-                        revision,
-                        error,
-                    } => receipts.push(UploadReceipt {
-                        reading_id,
-                        revision,
-                        status: ReceiptStatus::Rejected(error),
-                    }),
-                    PreparedItem::Revision {
-                        device_id,
-                        reading_id,
-                        revision,
-                        checkpoint,
-                        measurement,
-                    } => {
-                        let outcome = store_revision(
-                            &mut transaction,
-                            device_id,
-                            reading_id,
-                            revision,
-                            checkpoint,
-                            measurement,
-                        )
-                        .await?;
-                        if let Some(stored) = outcome.checkpoint {
-                            touched.push(stored);
-                        }
-                        if outcome.advanced {
-                            advanced.push(checkpoint);
-                        }
-                        receipts.push(outcome.receipt);
-                    }
+            // The write lock is taken before the batch is read, so a parallel batch waits
+            // for it instead of failing on a stale snapshot.
+            sqlx::query("BEGIN IMMEDIATE")
+                .execute(&mut *connection)
+                .await
+                .map_err(failure)?;
+
+            match write_batch(&mut connection, items).await {
+                Ok(result) => {
+                    sqlx::query("COMMIT")
+                        .execute(&mut *connection)
+                        .await
+                        .map_err(failure)?;
+                    Ok(result)
+                }
+                Err(failure) => {
+                    let _ = sqlx::query("ROLLBACK").execute(&mut *connection).await;
+                    Err(failure)
                 }
             }
-
-            // A candidate that advanced its reading changed the checkpoint, so the review
-            // version moves and a reviewer has to load the checkpoint again.
-            for key in distinct(advanced) {
-                advance_review_version(&mut transaction, &key).await?;
-            }
-
-            // The outcome of every checkpoint the batch touched follows from its
-            // candidates, so a conflicting candidate moves the checkpoint into review.
-            let mut checkpoints = Vec::new();
-            for key in distinct(touched) {
-                checkpoints.push(checkpoint_state(&mut transaction, &key).await?);
-            }
-
-            transaction.commit().await.map_err(failure)?;
-            Ok(IngestResult {
-                receipts,
-                checkpoints,
-            })
         })
     }
 }
 
+/// Writes the prepared batch in one transaction.
+///
+/// The batch lands completely or not at all, and the receipts answer for every item of it.
+async fn write_batch(
+    connection: &mut SqliteConnection,
+    items: Vec<PreparedItem>,
+) -> Result<IngestResult, StorageFailure> {
+    let mut receipts = Vec::with_capacity(items.len());
+    let mut touched: Vec<CheckpointKey> = Vec::new();
+
+    for item in items {
+        match item {
+            PreparedItem::Rejected {
+                reading_id,
+                revision,
+                error,
+            } => receipts.push(UploadReceipt {
+                reading_id,
+                revision,
+                status: ReceiptStatus::Rejected(error),
+            }),
+            PreparedItem::Revision {
+                device_id,
+                reading_id,
+                revision,
+                checkpoint,
+                measurement,
+            } => {
+                let outcome = store_revision(
+                    connection,
+                    device_id,
+                    reading_id,
+                    revision,
+                    checkpoint,
+                    measurement,
+                )
+                .await?;
+                if let Some(stored) = outcome.checkpoint {
+                    touched.push(stored);
+                }
+                if outcome.advanced {
+                    // The candidate of the checkpoint changed, so its review version moves
+                    // and a reviewer has to load the checkpoint again.
+                    advance_review_version(connection, &checkpoint).await?;
+                }
+                receipts.push(outcome.receipt);
+            }
+        }
+    }
+
+    // The outcome of every checkpoint the batch touched follows from its candidates, so a
+    // conflicting candidate moves the checkpoint into review.
+    let mut checkpoints = Vec::new();
+    for key in distinct(touched) {
+        checkpoints.push(checkpoint_state(connection, &key).await?);
+    }
+
+    Ok(IngestResult {
+        receipts,
+        checkpoints,
+    })
+}
 /// What one revision did.
 struct StoredOutcome {
     /// The receipt the phone receives.
@@ -221,7 +244,7 @@ struct StoredOutcome {
 
 /// Writes one revision and answers with its receipt.
 async fn store_revision(
-    transaction: &mut Transaction<'_, sqlx::Sqlite>,
+    connection: &mut SqliteConnection,
     device_id: Uuid,
     reading_id: Uuid,
     revision: u32,
@@ -231,8 +254,8 @@ async fn store_revision(
     let device = device_id.to_string();
     let reading = reading_id.to_string();
 
-    let known = known_reading(transaction, &device, &reading).await?;
-    let repeated = repeated_revision(transaction, &device, &reading, revision).await?;
+    let known = known_reading(connection, &device, &reading).await?;
+    let repeated = repeated_revision(connection, &device, &reading, revision).await?;
 
     let incoming = ReadingRevision::new(reading_id, checkpoint, revision, measurement)
         .map_err(|error| StorageFailure::new(error.to_string()))?;
@@ -247,7 +270,7 @@ async fn store_revision(
         RevisionOutcome::Duplicate => (ReceiptStatus::Duplicate, false),
         RevisionOutcome::Superseded => {
             // The older revision joins the history and leaves the candidate alone.
-            insert_revision(transaction, &device, &reading, revision, &incoming).await?;
+            insert_revision(connection, &device, &reading, revision, &incoming).await?;
             (ReceiptStatus::Superseded, false)
         }
         RevisionOutcome::Rejected(rejection) => {
@@ -255,7 +278,7 @@ async fn store_revision(
         }
         RevisionOutcome::Stored => {
             if matches!(known, KnownReading::Unknown) {
-                let record = ensure_checkpoint(transaction, &checkpoint).await?;
+                let record = ensure_checkpoint(connection, &checkpoint).await?;
                 sqlx::query(
                     "INSERT INTO readings (device_id, reading_id, checkpoint_id, created_at) \
                      VALUES (?, ?, ?, ?) \
@@ -265,12 +288,12 @@ async fn store_revision(
                 .bind(&reading)
                 .bind(&record)
                 .bind(now())
-                .execute(&mut **transaction)
+                .execute(&mut *connection)
                 .await
                 .map_err(failure)?;
 
                 // A parallel batch may have placed the reading in another checkpoint.
-                let placed = reading_checkpoint(transaction, &device, &reading).await?;
+                let placed = reading_checkpoint(connection, &device, &reading).await?;
                 if placed != checkpoint {
                     return Ok(StoredOutcome {
                         receipt: UploadReceipt {
@@ -286,12 +309,12 @@ async fn store_revision(
             }
 
             let inserted =
-                insert_revision(transaction, &device, &reading, revision, &incoming).await?;
+                insert_revision(connection, &device, &reading, revision, &incoming).await?;
             if inserted {
                 (ReceiptStatus::Stored, true)
             } else {
                 // A parallel batch stored the same revision first.
-                match repeated_revision(transaction, &device, &reading, revision).await? {
+                match repeated_revision(connection, &device, &reading, revision).await? {
                     Some(stored) if stored.measurement.same_reading_as(incoming.measurement()) => {
                         (ReceiptStatus::Duplicate, false)
                     }
@@ -322,7 +345,7 @@ async fn store_revision(
 
 /// Reads what the store knows about the reading.
 async fn known_reading(
-    transaction: &mut Transaction<'_, sqlx::Sqlite>,
+    connection: &mut SqliteConnection,
     device: &str,
     reading: &str,
 ) -> Result<KnownReading, StorageFailure> {
@@ -330,7 +353,7 @@ async fn known_reading(
         sqlx::query("SELECT checkpoint_id FROM readings WHERE device_id = ? AND reading_id = ?")
             .bind(device)
             .bind(reading)
-            .fetch_optional(&mut **transaction)
+            .fetch_optional(&mut *connection)
             .await
             .map_err(failure)?;
 
@@ -338,13 +361,13 @@ async fn known_reading(
         return Ok(KnownReading::Unknown);
     };
 
-    let checkpoint = checkpoint_key(transaction, &row.get::<String, _>("checkpoint_id")).await?;
+    let checkpoint = checkpoint_key(connection, &row.get::<String, _>("checkpoint_id")).await?;
     let current = sqlx::query_scalar::<_, Option<i64>>(
         "SELECT MAX(revision) FROM reading_revisions WHERE device_id = ? AND reading_id = ?",
     )
     .bind(device)
     .bind(reading)
-    .fetch_one(&mut **transaction)
+    .fetch_one(&mut *connection)
     .await
     .map_err(failure)?;
 
@@ -356,7 +379,7 @@ async fn known_reading(
 
 /// Reads the checkpoint a stored reading belongs to.
 async fn reading_checkpoint(
-    transaction: &mut Transaction<'_, sqlx::Sqlite>,
+    connection: &mut SqliteConnection,
     device: &str,
     reading: &str,
 ) -> Result<CheckpointKey, StorageFailure> {
@@ -364,23 +387,23 @@ async fn reading_checkpoint(
         sqlx::query("SELECT checkpoint_id FROM readings WHERE device_id = ? AND reading_id = ?")
             .bind(device)
             .bind(reading)
-            .fetch_one(&mut **transaction)
+            .fetch_one(&mut *connection)
             .await
             .map_err(failure)?;
 
-    checkpoint_key(transaction, &row.get::<String, _>("checkpoint_id")).await
+    checkpoint_key(connection, &row.get::<String, _>("checkpoint_id")).await
 }
 
 /// Reads the checkpoint a stored row stands for.
 async fn checkpoint_key(
-    transaction: &mut Transaction<'_, sqlx::Sqlite>,
+    connection: &mut SqliteConnection,
     record: &str,
 ) -> Result<CheckpointKey, StorageFailure> {
     let row = sqlx::query(
         "SELECT subject_id, tracking_date, checkpoint_id FROM checkpoints WHERE id = ?",
     )
     .bind(record)
-    .fetch_one(&mut **transaction)
+    .fetch_one(&mut *connection)
     .await
     .map_err(failure)?;
 
@@ -398,7 +421,7 @@ async fn checkpoint_key(
 
 /// Reads the revision that was stored before, when it was.
 async fn repeated_revision(
-    transaction: &mut Transaction<'_, sqlx::Sqlite>,
+    connection: &mut SqliteConnection,
     device: &str,
     reading: &str,
     revision: u32,
@@ -410,7 +433,7 @@ async fn repeated_revision(
     .bind(device)
     .bind(reading)
     .bind(revision as i64)
-    .fetch_optional(&mut **transaction)
+    .fetch_optional(&mut *connection)
     .await
     .map_err(failure)?;
 
@@ -434,7 +457,7 @@ async fn repeated_revision(
 
 /// Finds or creates the checkpoint of a reading.
 async fn ensure_checkpoint(
-    transaction: &mut Transaction<'_, sqlx::Sqlite>,
+    connection: &mut SqliteConnection,
     checkpoint: &CheckpointKey,
 ) -> Result<String, StorageFailure> {
     let now = now();
@@ -449,16 +472,16 @@ async fn ensure_checkpoint(
     .bind(checkpoint.checkpoint_id().code())
     .bind(&now)
     .bind(&now)
-    .execute(&mut **transaction)
+    .execute(&mut *connection)
     .await
     .map_err(failure)?;
 
-    checkpoint_record(transaction, checkpoint).await
+    checkpoint_record(connection, checkpoint).await
 }
 
 /// Reads the row of a checkpoint.
 async fn checkpoint_record(
-    transaction: &mut Transaction<'_, sqlx::Sqlite>,
+    connection: &mut SqliteConnection,
     checkpoint: &CheckpointKey,
 ) -> Result<String, StorageFailure> {
     let row = sqlx::query(
@@ -467,7 +490,7 @@ async fn checkpoint_record(
     .bind(checkpoint.subject_id().to_string())
     .bind(checkpoint.tracking_date().to_string())
     .bind(checkpoint.checkpoint_id().code())
-    .fetch_one(&mut **transaction)
+    .fetch_one(&mut *connection)
     .await
     .map_err(failure)?;
 
@@ -476,7 +499,7 @@ async fn checkpoint_record(
 
 /// Moves the review version of a checkpoint, because its candidates changed.
 async fn advance_review_version(
-    transaction: &mut Transaction<'_, sqlx::Sqlite>,
+    connection: &mut SqliteConnection,
     checkpoint: &CheckpointKey,
 ) -> Result<(), StorageFailure> {
     sqlx::query(
@@ -487,7 +510,7 @@ async fn advance_review_version(
     .bind(checkpoint.subject_id().to_string())
     .bind(checkpoint.tracking_date().to_string())
     .bind(checkpoint.checkpoint_id().code())
-    .execute(&mut **transaction)
+    .execute(&mut *connection)
     .await
     .map_err(failure)?;
     Ok(())
@@ -498,7 +521,7 @@ async fn advance_review_version(
 /// A candidate is the newest revision of a reading, so an edit replaces the candidate of
 /// its reading and every other candidate of the checkpoint stays as it is.
 async fn load_candidates(
-    transaction: &mut Transaction<'_, sqlx::Sqlite>,
+    connection: &mut SqliteConnection,
     checkpoint_record: &str,
 ) -> Result<Vec<Candidate>, StorageFailure> {
     let rows = sqlx::query(
@@ -515,7 +538,7 @@ async fn load_candidates(
          WHERE r.checkpoint_id = ?",
     )
     .bind(checkpoint_record)
-    .fetch_all(&mut **transaction)
+    .fetch_all(&mut *connection)
     .await
     .map_err(failure)?;
 
@@ -549,11 +572,11 @@ async fn load_candidates(
 
 /// The state of a checkpoint, with the outcome its candidates lead to.
 async fn checkpoint_state(
-    transaction: &mut Transaction<'_, sqlx::Sqlite>,
+    connection: &mut SqliteConnection,
     checkpoint: &CheckpointKey,
 ) -> Result<CheckpointState, StorageFailure> {
-    let record = checkpoint_record(transaction, checkpoint).await?;
-    let candidates = load_candidates(transaction, &record).await?;
+    let record = checkpoint_record(connection, checkpoint).await?;
+    let candidates = load_candidates(connection, &record).await?;
     let outcome = Checkpoint::outcome_of(&candidates);
 
     Ok(CheckpointState {
@@ -568,7 +591,7 @@ async fn checkpoint_state(
 
 /// Stores one revision and reports whether the row was new.
 async fn insert_revision(
-    transaction: &mut Transaction<'_, sqlx::Sqlite>,
+    connection: &mut SqliteConnection,
     device: &str,
     reading: &str,
     revision: u32,
@@ -594,7 +617,7 @@ async fn insert_revision(
     .bind(measurement.entered_zone().name())
     .bind(measurement.entered_offset_minutes())
     .bind(now())
-    .execute(&mut **transaction)
+    .execute(&mut *connection)
     .await
     .map_err(failure)?;
     Ok(result.rows_affected() == 1)
