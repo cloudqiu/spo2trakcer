@@ -23,7 +23,9 @@ use crate::application::review::{
     parse_version_token, CheckpointView, Review, ReviewError, Reviewer, SelectionRequest,
     SelectionView,
 };
-use spo2_tracker_domain::reconciliation::AcceptedSource;
+use crate::application::trends::{TrendError, Trends};
+use spo2_tracker_domain::checkpoint::CheckpointId;
+use spo2_tracker_domain::reconciliation::{AcceptedSource, CheckpointOutcome};
 
 /// The name of the cookie that carries the session.
 pub const SESSION_COOKIE: &str = "tracker_session";
@@ -51,6 +53,7 @@ pub fn router(state: ApiState) -> Router {
         .route("/pairing-codes", post(issue_pairing_code))
         .route("/devices/{device_id}", delete(revoke_device))
         .route("/conflicts", get(list_conflicts))
+        .route("/trends", get(load_trends))
         .route("/checkpoints/{checkpoint_record_id}", get(load_checkpoint))
         .route(
             "/checkpoints/{checkpoint_record_id}/decisions",
@@ -280,6 +283,28 @@ pub struct RangeQuery {
     pub through: NaiveDate,
 }
 
+/// The range and the checkpoint the trend route asks about.
+#[derive(Deserialize)]
+pub struct TrendQuery {
+    pub from: NaiveDate,
+    pub through: NaiveDate,
+    pub checkpoint_id: String,
+}
+
+/// The outcome of one day of one checkpoint.
+#[derive(Serialize)]
+pub struct TrendDayBody {
+    pub tracking_date: NaiveDate,
+    pub outcome: OutcomeBody,
+}
+
+/// The outcomes of one checkpoint over a range of tracking dates.
+#[derive(Serialize)]
+pub struct TrendSeriesBody {
+    pub checkpoint_id: &'static str,
+    pub days: Vec<TrendDayBody>,
+}
+
 /// The list of the checkpoints that wait for a decision.
 #[derive(Serialize)]
 pub struct ConflictListBody {
@@ -403,6 +428,66 @@ async fn list_conflicts(
                 tracking_date: conflict.tracking_date,
                 checkpoint_id: conflict.checkpoint_id.code(),
                 candidate_count: conflict.candidate_count,
+            })
+            .collect(),
+    });
+    let mut response = body.into_response();
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
+    response
+}
+
+/// Loads the outcome of one checkpoint for every day of a range.
+///
+/// The route asks about one checkpoint, so every day of the range answers with the
+/// outcome of that checkpoint. A day without a reading is a day of its own, so the
+/// caller can tell a gap from a day the range did not cover.
+async fn load_trends(
+    State(state): State<ApiState>,
+    headers: HeaderMap,
+    method: Method,
+    query: Result<Query<TrendQuery>, QueryRejection>,
+) -> Response {
+    if let Err(refusal) = require_session(&state, &headers, &method).await {
+        return refusal;
+    }
+
+    let query = match query {
+        Ok(Query(query)) => query,
+        Err(rejection) => {
+            return problem(
+                StatusCode::BAD_REQUEST,
+                "invalid_request",
+                Some(rejection.body_text()),
+            )
+        }
+    };
+
+    let Some(checkpoint) = CheckpointId::from_code(&query.checkpoint_id) else {
+        return problem(
+            StatusCode::BAD_REQUEST,
+            "invalid_request",
+            Some("the checkpoint is unknown".to_string()),
+        );
+    };
+
+    let trends = Trends::new(state.review.clone());
+    let points = match trends
+        .query(query.from, query.through, Some(checkpoint))
+        .await
+    {
+        Ok(points) => points,
+        Err(failure) => return trend_failure(failure),
+    };
+
+    let body = Json(TrendSeriesBody {
+        checkpoint_id: checkpoint.code(),
+        days: points
+            .iter()
+            .map(|point| TrendDayBody {
+                tracking_date: point.tracking_date,
+                outcome: outcome_body(&point.outcome),
             })
             .collect(),
     });
@@ -645,6 +730,21 @@ fn selection_body(selection: &SelectionView) -> SelectionBody {
     }
 }
 
+/// The outcome of a checkpoint, in the vocabulary of the contract.
+///
+/// The outcome carries its measurement and its source only when it is accepted, so a
+/// gap cannot be mistaken for a reading.
+fn outcome_body(outcome: &CheckpointOutcome) -> OutcomeBody {
+    OutcomeBody {
+        status: outcome.status().as_str(),
+        measurement: outcome.accepted_measurement().map(MeasurementBody::from),
+        source: match outcome {
+            CheckpointOutcome::Accepted(accepted) => Some(source_of(accepted.source())),
+            _ => None,
+        },
+    }
+}
+
 /// The source of an accepted reading.
 fn source_of(source: AcceptedSource) -> &'static str {
     match source {
@@ -675,6 +775,20 @@ fn review_failure(failure: ReviewError) -> Response {
             Some("The checkpoint is not awaiting review.".to_string()),
         ),
         ReviewError::Storage(failure) => problem(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "temporarily_unavailable",
+            Some(failure.reason),
+        ),
+    }
+}
+
+/// Answers for a failure of the trend use cases.
+fn trend_failure(failure: TrendError) -> Response {
+    match failure {
+        TrendError::InvalidRequest(detail) => {
+            problem(StatusCode::BAD_REQUEST, "invalid_request", Some(detail))
+        }
+        TrendError::Storage(failure) => problem(
             StatusCode::SERVICE_UNAVAILABLE,
             "temporarily_unavailable",
             Some(failure.reason),

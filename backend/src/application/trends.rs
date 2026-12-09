@@ -11,7 +11,7 @@ use chrono::NaiveDate;
 
 use spo2_tracker_domain::checkpoint::CheckpointId;
 use spo2_tracker_domain::measurement::Measurement;
-use spo2_tracker_domain::reconciliation::{AcceptedSource, CheckpointOutcome};
+use spo2_tracker_domain::reconciliation::{CheckpointOutcome, OutcomeStatus};
 
 use super::checkpoints::domain_checkpoint;
 use super::ports::{ReviewStore, StorageFailure, StoredCheckpoint};
@@ -41,47 +41,28 @@ impl std::fmt::Display for TrendError {
 
 impl std::error::Error for TrendError {}
 
-/// The outcome of one checkpoint of one day.
-#[derive(Debug, Clone, PartialEq)]
-pub enum TrendOutcome {
-    /// A reading of a phone was accepted.
-    Device { measurement: Measurement },
-    /// The operator entered a replacement.
-    Manual { measurement: Measurement },
-    /// The checkpoint waits for a decision.
-    Unresolved,
-    /// The readings were discarded, so the checkpoint is a gap.
-    Discarded,
-    /// No reading arrived.
-    Missing,
-}
-
-impl TrendOutcome {
-    /// The measurement of the outcome, when it has one.
-    pub fn measurement(&self) -> Option<&Measurement> {
-        match self {
-            TrendOutcome::Device { measurement } | TrendOutcome::Manual { measurement } => {
-                Some(measurement)
-            }
-            TrendOutcome::Unresolved | TrendOutcome::Discarded | TrendOutcome::Missing => None,
-        }
-    }
-
-    /// Whether the outcome leaves a gap in the graph.
-    ///
-    /// A discarded checkpoint and a checkpoint without a reading are gaps, and a
-    /// checkpoint that waits for a decision is a gap that is marked.
-    pub fn is_gap(&self) -> bool {
-        self.measurement().is_none()
-    }
-}
-
 /// One checkpoint of one day in the trends.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TrendPoint {
     pub tracking_date: NaiveDate,
     pub checkpoint_id: CheckpointId,
-    pub outcome: TrendOutcome,
+    /// The outcome of the checkpoint, as the domain derives it.
+    pub outcome: CheckpointOutcome,
+}
+
+impl TrendPoint {
+    /// The measurement of the point, when it has one.
+    pub fn measurement(&self) -> Option<&Measurement> {
+        self.outcome.accepted_measurement()
+    }
+
+    /// Whether the point leaves a gap in the graph.
+    ///
+    /// A discarded checkpoint and a checkpoint without a reading are gaps, and a
+    /// checkpoint that waits for a decision is a gap that is marked.
+    pub fn is_gap(&self) -> bool {
+        self.outcome.status() != OutcomeStatus::Accepted
+    }
 }
 
 /// The trends of the checkpoints of the subject.
@@ -98,7 +79,7 @@ impl<S: ReviewStore> Trends<S> {
     ///
     /// The points cover every day of the range and every checkpoint the operator asked
     /// about, so a day without a reading is a point of its own and the graph can break
-    /// its line there.
+    /// its line there. The points come in the order of the days.
     pub async fn query(
         &self,
         from: NaiveDate,
@@ -139,7 +120,7 @@ impl<S: ReviewStore> Trends<S> {
                         && stored.checkpoint_id == checkpoint_id.code()
                 }) {
                     Some(stored) => outcome_of(stored)?,
-                    None => TrendOutcome::Missing,
+                    None => CheckpointOutcome::Missing,
                 };
                 points.push(TrendPoint {
                     tracking_date,
@@ -155,20 +136,7 @@ impl<S: ReviewStore> Trends<S> {
 }
 
 /// The outcome of a stored checkpoint, as the domain derives it.
-fn outcome_of(stored: &StoredCheckpoint) -> Result<TrendOutcome, TrendError> {
+fn outcome_of(stored: &StoredCheckpoint) -> Result<CheckpointOutcome, TrendError> {
     let checkpoint = domain_checkpoint(stored).map_err(TrendError::Storage)?;
-
-    Ok(match checkpoint.outcome() {
-        CheckpointOutcome::Accepted(accepted) => match accepted.source() {
-            AcceptedSource::Device => TrendOutcome::Device {
-                measurement: *accepted.measurement(),
-            },
-            AcceptedSource::Manual => TrendOutcome::Manual {
-                measurement: *accepted.measurement(),
-            },
-        },
-        CheckpointOutcome::NeedsReview => TrendOutcome::Unresolved,
-        CheckpointOutcome::Discarded => TrendOutcome::Discarded,
-        CheckpointOutcome::Missing => TrendOutcome::Missing,
-    })
+    Ok(checkpoint.outcome().clone())
 }

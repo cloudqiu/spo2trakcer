@@ -45,6 +45,8 @@ Load the conflict list by inclusive tracking-date range, then fetch an individua
 
 The dashboard submits that token as `expected_review_version` with exactly one action: keep one candidate, discard all of them, or enter a replacement. The backend writes the decision in the same transaction and only while the version still holds, so a decision that lost the race with another decision or with a new upload is refused. The answer is the updated checkpoint. On HTTP 409, reload the current checkpoint before submitting a decision again.
 
+Load the trend of one checkpoint with `GET /api/v1/admin/trends?from=&through=&checkpoint_id=`. The operator session is required, and `checkpoint_id` names exactly one checkpoint of the range.
+
 Trends return every tracking date in the requested range for one checkpoint, including empty dates. Plot values only for an `accepted` outcome. Use the state of each gap to distinguish missing, needs review, and discarded. Label a manually entered replacement with `source: manual`.
 
 ## Request errors

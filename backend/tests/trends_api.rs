@@ -328,6 +328,28 @@ async fn page(app: &Router, cookie: &str, path: &str) -> (StatusCode, String) {
     )
 }
 
+/// Loads the trend series of the versioned API.
+async fn api_trends(app: &Router, cookie: &str, query: &str) -> (StatusCode, serde_json::Value) {
+    let response = app
+        .clone()
+        .oneshot(
+            Request::get(format!(
+                "/api/v1/admin/trends{}",
+                query.trim_start_matches('/')
+            ))
+            .header(header::COOKIE, cookie.to_string())
+            .body(Body::empty())
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    let status = response.status();
+    let body = to_bytes(response.into_body(), 65536).await.unwrap();
+    let value = serde_json::from_slice(&body).unwrap_or(serde_json::Value::Null);
+    (status, value)
+}
+
 /// The data of the graphs, as the page carries it.
 fn chart_data(html: &str) -> serde_json::Value {
     let marker = r#"<script type="application/json" id="trend-data">"#;
@@ -759,5 +781,299 @@ async fn the_trends_page_needs_the_session_of_the_operator() {
             .get(header::LOCATION)
             .and_then(|value| value.to_str().ok()),
         Some("/dashboard/sign-in")
+    );
+}
+#[tokio::test]
+async fn the_trend_route_answers_with_the_outcome_of_every_day() {
+    let (app, _) = harness().await;
+    let (api_cookie, api_token) = api_sign_in(&app).await;
+    let phone = pair(&app, &api_cookie, &api_token, "Caregiver phone A").await;
+    upload(
+        &app,
+        &phone,
+        vec![revision(
+            FIRST_READING,
+            "2026-12-07",
+            "morning_quiet",
+            97.5,
+            67,
+        )],
+    )
+    .await;
+
+    let (status, body) = api_trends(
+        &app,
+        &api_cookie,
+        "/?from=2026-12-06&through=2026-12-08&checkpoint_id=morning_quiet",
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["checkpoint_id"], "morning_quiet");
+
+    let days = body["days"].as_array().expect("a list of days");
+    assert_eq!(days.len(), 3, "every day of the range is answered");
+    assert_eq!(days[0]["tracking_date"], "2026-12-06");
+    assert_eq!(days[0]["outcome"]["status"], "missing");
+    assert!(
+        days[0]["outcome"].get("measurement").is_none(),
+        "a day without a reading carries no measurement"
+    );
+    assert!(
+        days[0]["outcome"].get("source").is_none(),
+        "a day without a reading carries no source"
+    );
+
+    assert_eq!(days[1]["tracking_date"], "2026-12-07");
+    assert_eq!(days[1]["outcome"]["status"], "accepted");
+    assert_eq!(days[1]["outcome"]["source"], "device");
+    assert_eq!(
+        days[1]["outcome"]["measurement"]["spo2_percent"].as_f64(),
+        Some(97.5)
+    );
+    assert_eq!(
+        days[1]["outcome"]["measurement"]["heart_rate_bpm"].as_f64(),
+        Some(67.0)
+    );
+    assert_eq!(
+        days[1]["outcome"]["measurement"]["entered_time_zone"].as_str(),
+        Some(ZONE)
+    );
+
+    assert_eq!(days[2]["tracking_date"], "2026-12-08");
+    assert_eq!(days[2]["outcome"]["status"], "missing");
+}
+
+#[tokio::test]
+async fn the_trend_route_marks_a_checkpoint_that_waits_for_a_decision() {
+    let (app, _) = harness().await;
+    let (api_cookie, api_token) = api_sign_in(&app).await;
+    let first = pair(&app, &api_cookie, &api_token, "Caregiver phone A").await;
+    let second = pair(&app, &api_cookie, &api_token, "Caregiver phone B").await;
+    upload(
+        &app,
+        &first,
+        vec![revision(
+            FIRST_READING,
+            "2026-12-07",
+            "morning_quiet",
+            97.5,
+            67,
+        )],
+    )
+    .await;
+    upload(
+        &app,
+        &second,
+        vec![revision(
+            SECOND_READING,
+            "2026-12-07",
+            "morning_quiet",
+            96.5,
+            67,
+        )],
+    )
+    .await;
+
+    let (status, body) = api_trends(
+        &app,
+        &api_cookie,
+        "/?from=2026-12-07&through=2026-12-07&checkpoint_id=morning_quiet",
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK);
+    let outcome = &body["days"][0]["outcome"];
+    assert_eq!(outcome["status"], "needs_review");
+    assert!(
+        outcome.get("measurement").is_none(),
+        "a checkpoint that waits for a decision carries no measurement"
+    );
+    assert!(
+        outcome.get("source").is_none(),
+        "a checkpoint that waits for a decision carries no source"
+    );
+}
+
+#[tokio::test]
+async fn the_trend_route_reports_a_discarded_checkpoint() {
+    let (app, _) = harness().await;
+    let (api_cookie, api_token) = api_sign_in(&app).await;
+    let first = pair(&app, &api_cookie, &api_token, "Caregiver phone A").await;
+    let second = pair(&app, &api_cookie, &api_token, "Caregiver phone B").await;
+    upload(
+        &app,
+        &first,
+        vec![revision(
+            FIRST_READING,
+            "2026-12-07",
+            "morning_quiet",
+            97.5,
+            67,
+        )],
+    )
+    .await;
+    upload(
+        &app,
+        &second,
+        vec![revision(
+            SECOND_READING,
+            "2026-12-07",
+            "morning_quiet",
+            96.5,
+            67,
+        )],
+    )
+    .await;
+    let record_id = record_of(&app, &api_cookie, "2026-12-07").await;
+    decide(
+        &app,
+        &api_cookie,
+        &api_token,
+        &record_id,
+        serde_json::json!({ "action": "discard_all" }),
+    )
+    .await;
+
+    let (status, body) = api_trends(
+        &app,
+        &api_cookie,
+        "/?from=2026-12-07&through=2026-12-07&checkpoint_id=morning_quiet",
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK);
+    let outcome = &body["days"][0]["outcome"];
+    assert_eq!(outcome["status"], "discarded");
+    assert!(
+        outcome.get("measurement").is_none(),
+        "a discarded checkpoint carries no measurement"
+    );
+}
+
+#[tokio::test]
+async fn the_trend_route_names_a_manual_replacement() {
+    let (app, _) = harness().await;
+    let (api_cookie, api_token) = api_sign_in(&app).await;
+    let first = pair(&app, &api_cookie, &api_token, "Caregiver phone A").await;
+    let second = pair(&app, &api_cookie, &api_token, "Caregiver phone B").await;
+    upload(
+        &app,
+        &first,
+        vec![revision(
+            FIRST_READING,
+            "2026-12-07",
+            "morning_quiet",
+            97.5,
+            67,
+        )],
+    )
+    .await;
+    upload(
+        &app,
+        &second,
+        vec![revision(
+            SECOND_READING,
+            "2026-12-07",
+            "morning_quiet",
+            96.5,
+            67,
+        )],
+    )
+    .await;
+    let record_id = record_of(&app, &api_cookie, "2026-12-07").await;
+    decide(
+        &app,
+        &api_cookie,
+        &api_token,
+        &record_id,
+        serde_json::json!({
+            "action": "enter_replacement",
+            "measurement": {
+                "spo2_percent": 98,
+                "heart_rate_bpm": 86,
+                "measured_at": "2026-12-07T00:32:00Z",
+                "entered_time_zone": ZONE,
+                "entered_offset_minutes": 480
+            }
+        }),
+    )
+    .await;
+
+    let (status, body) = api_trends(
+        &app,
+        &api_cookie,
+        "/?from=2026-12-07&through=2026-12-07&checkpoint_id=morning_quiet",
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK);
+    let outcome = &body["days"][0]["outcome"];
+    assert_eq!(outcome["status"], "accepted");
+    assert_eq!(outcome["source"], "manual");
+    assert_eq!(
+        outcome["measurement"]["spo2_percent"].as_f64(),
+        Some(98.0),
+        "the replacement carries its own values"
+    );
+}
+
+#[tokio::test]
+async fn the_trend_route_answers_only_for_the_operator() {
+    let (app, _) = harness().await;
+
+    let response = app
+        .clone()
+        .oneshot(
+            Request::get(
+                "/api/v1/admin/trends?from=2026-12-07&through=2026-12-07&checkpoint_id=morning_quiet",
+            )
+            .body(Body::empty())
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn the_trend_route_refuses_a_request_it_cannot_use() {
+    let (app, _) = harness().await;
+    let (api_cookie, _) = api_sign_in(&app).await;
+
+    let (status, _) = api_trends(
+        &app,
+        &api_cookie,
+        "/?from=2026-12-07&through=2026-12-07&checkpoint_id=bedtime",
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "the checkpoint is unknown");
+
+    let (status, _) = api_trends(&app, &api_cookie, "/?from=2026-12-07&through=2026-12-07").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "the checkpoint is missing");
+
+    let (status, _) = api_trends(
+        &app,
+        &api_cookie,
+        "/?from=2026-12-08&through=2026-12-07&checkpoint_id=morning_quiet",
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::BAD_REQUEST,
+        "the range ends before it starts"
+    );
+
+    let (status, _) = api_trends(
+        &app,
+        &api_cookie,
+        "/?from=2024-01-01&through=2026-12-07&checkpoint_id=morning_quiet",
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::BAD_REQUEST,
+        "the range covers more than 366 days"
     );
 }

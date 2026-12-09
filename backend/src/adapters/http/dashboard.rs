@@ -27,12 +27,10 @@ use crate::application::review::{
     parse_version_token, CheckpointView, Review, ReviewError, Reviewer, SelectionRequest,
     SelectionView,
 };
-use crate::application::trends::{
-    TrendError, TrendOutcome, TrendPoint, Trends, MAXIMUM_RANGE_DAYS,
-};
+use crate::application::trends::{TrendError, TrendPoint, Trends, MAXIMUM_RANGE_DAYS};
 use spo2_tracker_domain::checkpoint::CheckpointId;
 use spo2_tracker_domain::measurement::Measurement;
-use spo2_tracker_domain::reconciliation::{AcceptedSource, OutcomeStatus};
+use spo2_tracker_domain::reconciliation::{AcceptedSource, CheckpointOutcome, OutcomeStatus};
 
 /// The stylesheet of the dashboard.
 const STYLES: &str = include_str!("../../../static/dashboard.css");
@@ -870,11 +868,11 @@ fn trends_model(
             continue;
         }
 
-        if let Some(measurement) = point.outcome.measurement() {
+        if let Some(measurement) = point.measurement() {
             series[slot].spo2[day] = Some(measurement.spo2().percent());
             series[slot].heart_rate[day] = Some(measurement.heart_rate().beats_per_minute() as f64);
         }
-        if matches!(point.outcome, TrendOutcome::Unresolved) {
+        if matches!(point.outcome, CheckpointOutcome::NeedsReview) {
             series[slot].unresolved.push(day);
         }
 
@@ -928,37 +926,36 @@ fn trends_model(
 }
 
 /// The values of one outcome, in words.
-fn describe(outcome: &TrendOutcome) -> (String, String, String, String, String) {
+fn describe(outcome: &CheckpointOutcome) -> (String, String, String, String, String) {
     match outcome {
-        TrendOutcome::Device { measurement } => (
-            format!("{} %", measurement.spo2().percent()),
-            format!("{} bpm", measurement.heart_rate().beats_per_minute()),
-            format_measurement(*measurement),
-            "A reading of a phone".to_string(),
-            "Accepted".to_string(),
-        ),
-        TrendOutcome::Manual { measurement } => (
-            format!("{} %", measurement.spo2().percent()),
-            format!("{} bpm", measurement.heart_rate().beats_per_minute()),
-            format_measurement(*measurement),
-            "Entered by the operator".to_string(),
-            "Accepted".to_string(),
-        ),
-        TrendOutcome::Unresolved => (
+        CheckpointOutcome::Accepted(accepted) => {
+            let measurement = accepted.measurement();
+            (
+                format!("{} %", measurement.spo2().percent()),
+                format!("{} bpm", measurement.heart_rate().beats_per_minute()),
+                format_measurement(*measurement),
+                match accepted.source() {
+                    AcceptedSource::Device => "A reading of a phone".to_string(),
+                    AcceptedSource::Manual => "Entered by the operator".to_string(),
+                },
+                "Accepted".to_string(),
+            )
+        }
+        CheckpointOutcome::NeedsReview => (
             "—".to_string(),
             "—".to_string(),
             "—".to_string(),
             "A phone".to_string(),
             "Waiting for a decision".to_string(),
         ),
-        TrendOutcome::Discarded => (
+        CheckpointOutcome::Discarded => (
             "—".to_string(),
             "—".to_string(),
             "—".to_string(),
             "A phone".to_string(),
             "Discarded".to_string(),
         ),
-        TrendOutcome::Missing => (
+        CheckpointOutcome::Missing => (
             "—".to_string(),
             "—".to_string(),
             "—".to_string(),
