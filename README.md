@@ -12,8 +12,9 @@ Readings are saved on the phone first. When the backend runs on the LAN, the car
 | `backend/` | Rust service with Axum, SQLite migrations, and the Askama pages of the review dashboard |
 | `api/` | [Versioned REST contract and fixtures](api/README.md) shared by Android and Rust |
 | `docs/` | Project documentation, starting with the [v1 domain contract](docs/domain.md) |
+| `docker-compose.yml` | The backend as a service of the local network, with its database in `data/` |
 
-The backend is a Cargo workspace. Its domain crate holds the shared vocabulary and rules and depends on neither HTTP nor storage. Docker Compose configuration will live at the repository root so the backend can be started on demand.
+The backend is a Cargo workspace. Its domain crate holds the shared vocabulary and rules and depends on neither HTTP nor storage. The Docker Compose configuration lives at the repository root, so the backend can be started on demand.
 
 ## Android build
 
@@ -67,6 +68,66 @@ The domain crate compiles on its own, so the rules never depend on the transport
 ```powershell
 cargo build -p spo2-tracker-domain
 ```
+
+## Running the backend with Docker Compose
+
+The service can run as a container, so the machine that keeps the data needs no Rust toolchain. `backend/Dockerfile` builds the backend in one stage with the pinned toolchain and copies the binary into a small image that carries the trust store, a client for the readiness probe and the SQLite command line. `docker-compose.yml` at the repository root starts the service, publishes it on the port of the `.env` file and keeps its database in `data/`.
+
+### Prepare the settings
+
+The settings live in a `.env` file next to the compose file. It holds the password of the operator, so it is never committed, and `.env.example` is the template for it.
+
+```powershell
+Copy-Item .env.example .env
+.\scripts\lan-address.ps1
+```
+
+The script finds the address of the local network and writes it as `SPO2_ADVERTISED_HOST`. It looks at the adapters of real hardware only, so the virtual adapters of Docker, Hyper-V, VMware and VirtualBox and the tunnel of a proxy are left out. An address that is already in the `.env` file is a manual override and stays as it is; `.\scripts\lan-address.ps1 -Force` replaces it with the detected one. `scripts/lan-address.sh` does the same on Linux and macOS.
+
+Set the password of the operator in the `.env` file before the first start. It needs at least twelve characters, and without it the dashboard stays closed:
+
+```
+SPO2_ADMIN_PASSWORD=a long pass phrase
+```
+
+### Start the service
+
+```powershell
+docker compose up -d --build
+docker compose ps
+```
+
+The container listens on every address of the container and the host publishes the same port, so the address in the QR code names the port a phone can reach. The service needs a moment to apply the migrations and to issue its certificate, and the readiness probe waits for it:
+
+```powershell
+docker compose logs -f backend
+curl.exe -k https://192.168.0.107:8443/ready
+```
+
+The certificate of the service is its own, so a client has to accept it, and `curl` does that with `-k). A phone does not need to: it checks the fingerprint of the QR code against the certificate of the service.
+
+The QR code of the pairing page carries `https://192.168.0.107:8443/api/v1`. When the address of the machine changes, run the script again or set `SPO2_ADVERTISED_HOST` by hand and issue a fresh pairing code. The service keeps its identity in the database, so a phone that is paired already only needs the new address.
+
+### Stop the service
+
+```powershell
+docker compose stop
+```
+
+The container stops and the data stays in `data/`. `docker compose down` removes the container and the network and leaves the data alone as well. `docker compose up -d --force-recreate` replaces the container with a new one, and the readings, the decisions, the migration history and the identity of the service stay, because all of them live in the database of `data/`.
+
+On a Linux host the container runs as the user `10001`, so the `data` directory has to belong to that user, or to the account named by `SPO2_UID` and `SPO2_GID` in the `.env` file.
+
+### The firewall of the host
+
+The port of the service has to be open for the phones on the network. On Windows the firewall of the system and the firewall of the virtual machine of Docker Desktop both block the traffic that comes from the network by default, so the port is opened with two commands in a PowerShell that runs as administrator:
+
+```powershell
+New-NetFirewallRule -DisplayName 'SpO₂ tracker backend' -Direction Inbound -Action Allow -Protocol TCP -LocalPort 8443 -Profile Any
+Set-NetFirewallHyperVVMSetting -Name '{40E0AC32-46A5-438A-A0B2-2B479E8F2E90}' -DefaultInboundAction Allow
+```
+
+The second command opens the virtual machine of the Windows Subsystem for Linux, which holds the published port. On a Linux host the port is opened with `sudo ufw allow 8443/tcp`.
 
 ## Reading upload
 
@@ -152,6 +213,31 @@ The constraints protect the data: a subject holds one checkpoint per day and slo
 The migration files are checked out with LF line endings, so the checksum the service records is the same on every platform.
 
 The database path comes from `SPO2_DATABASE_PATH` and defaults to `data/spo2-tracker.sqlite3`. The service creates the file and its directory when they are missing.
+
+## Backup and restore
+
+The database is one SQLite file, so a backup is a copy of it. The copy is made by SQLite itself while the service runs, so it is a consistent copy and not a file that was written half way:
+
+```powershell
+docker compose exec backend sqlite3 /data/spo2-tracker.sqlite3 ".backup '/tmp/spo2-tracker-backup.sqlite3'"
+New-Item -ItemType Directory -Force backups
+docker compose cp backend:/tmp/spo2-tracker-backup.sqlite3 ./backups/spo2-tracker-2026-12-06.sqlite3
+```
+
+The file is copied to the host by the Docker client, so the backup belongs to the account of the host and is readable without the container.
+
+Restoring a backup replaces the database of the service, so the service is stopped first:
+
+```powershell
+docker compose stop backend
+docker compose cp ./backups/spo2-tracker-2026-12-06.sqlite3 backend:/data/spo2-tracker.sqlite3
+docker compose run --rm --no-deps --user root --entrypoint sh backend -c "rm -f /data/spo2-tracker.sqlite3-wal /data/spo2-tracker.sqlite3-shm && chown 10001:10001 /data/spo2-tracker.sqlite3"
+docker compose start backend
+```
+
+The copy replaces the file, drops the write-ahead log of the old database and gives the file back to the user of the service. The service applies the migrations it is missing when it starts again, so a backup of an older version can be restored as well.
+
+The identity of the service lives in the database too, so a restored backup keeps the same instance, the same certificate and the same pairing codes of the backup.
 
 ## Architecture
 

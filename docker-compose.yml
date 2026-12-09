@@ -1,0 +1,44 @@
+# The backend of the SpO₂ tracker as a service of the local network.
+#
+# The service is built from the backend directory, published on the port of the
+# .env file, and keeps its database in the data directory of the repository.
+name: spo2-tracker
+
+services:
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    image: spo2-tracker-backend:latest
+    restart: unless-stopped
+
+    # The published port and the port of the listener are the same, so the
+    # address in the QR code names the port a phone can reach.
+    ports:
+      - "${SPO2_PORT:-8443}:${SPO2_PORT:-8443}"
+
+    environment:
+      SPO2_BIND_ADDRESS: "0.0.0.0:${SPO2_PORT:-8443}"
+      SPO2_ADVERTISED_HOST: "${SPO2_ADVERTISED_HOST:?the LAN address is missing - run scripts/lan-address.ps1 or set SPO2_ADVERTISED_HOST in .env}"
+      SPO2_PORT: "${SPO2_PORT:-8443}"
+      SPO2_DATABASE_PATH: "/data/spo2-tracker.sqlite3"
+      SPO2_LOG_FILTER: "${SPO2_LOG_FILTER:-info}"
+      SPO2_ADMIN_USERNAME: "${SPO2_ADMIN_USERNAME:-operator}"
+      SPO2_ADMIN_PASSWORD: "${SPO2_ADMIN_PASSWORD:-}"
+      SPO2_SUBJECT_TIME_ZONE: "${SPO2_SUBJECT_TIME_ZONE:-UTC}"
+
+    volumes:
+      # The database lives on the host, so the container can be replaced without
+      # losing the readings, the decisions and the identity of the service.
+      - ./data:/data
+
+    # The service runs as its own user. On a Linux host the uid and the gid of
+    # the account that owns the data directory can be set in the .env file.
+    user: "${SPO2_UID:-10001}:${SPO2_GID:-10001}"
+
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "--show-error", "--insecure", "https://127.0.0.1:${SPO2_PORT:-8443}/ready"]
+      interval: 10s
+      timeout: 5s
+      start_period: 15s
+      retries: 5

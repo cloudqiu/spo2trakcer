@@ -1,0 +1,6 @@
+# The settings of the container hold the password of the operator.
+.env
+
+# The database of the service and the backups of it.
+data/
+backups/

@@ -8,3 +8,8 @@ android/gradlew.bat text eol=crlf
 # The vendored chart library is embedded into the backend binary as well, so its bytes
 # stay as upstream ships them.
 backend/static/chart.umd.js -text
+
+# The shell script and the image build run on Linux, so their bytes stay the same on
+every platform.
+scripts/*.sh text eol=lf
+backend/Dockerfile text eol=lf

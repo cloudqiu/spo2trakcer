@@ -1,0 +1,6 @@
+# The build context of the backend.
+#
+# The target directory of a local build is large and is not part of the image.
+target/
+data/
+tests/
