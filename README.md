@@ -112,6 +112,24 @@ The session cookie and a form token protect the pages. The token of a form is de
 cargo test --test dashboard_api
 ```
 
+## Trends
+
+The dashboard shows the trend of the checkpoints with `GET /dashboard/trends?from=&through=&checkpoint=`. The filter narrows the range of tracking days and the checkpoint, and the page answers with two graphs and a table of the exact values.
+
+| Where | What it shows |
+| --- | --- |
+| The saturation | The accepted saturation of every day, one series per checkpoint. |
+| The heart rate | The accepted heart rate of every day. |
+| The values | Every checkpoint of the range with its exact values, the moment it was measured, its source and its state. |
+
+The outcome of a checkpoint comes from the same derivation the review uses, so the graphs and the review always answer the same about a checkpoint. A reading that a phone sent and a replacement that the operator entered are both values of the trend. A day whose checkpoint waits for a decision breaks the line and is marked under the day. A discarded checkpoint is a gap as well and is left out of the graphs, but it stays in the table with its state.
+
+The graphs are drawn by Chart.js 4.6.3, which ships with the backend in `backend/static/chart.umd.js` under the MIT license; the license texts are in `backend/static/CHARTJS-LICENSE.txt`. The page asks for nothing from the internet, so the graphs work on a network without one. The filter is a plain form that the backend answers, so it works without a script as well.
+
+```powershell
+cargo test --test trends_api
+```
+
 ## Database
 
 The service keeps its data in one SQLite file. The schema lives in `backend/migrations/` and SQLx applies it when the service starts, so a new database is complete before the first request is served. Every applied migration is recorded with its checksum in the `_sqlx_migrations` table.

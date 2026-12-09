@@ -27,6 +27,9 @@ use crate::application::review::{
     parse_version_token, CheckpointView, Review, ReviewError, Reviewer, SelectionRequest,
     SelectionView,
 };
+use crate::application::trends::{
+    TrendError, TrendOutcome, TrendPoint, Trends, MAXIMUM_RANGE_DAYS,
+};
 use spo2_tracker_domain::checkpoint::CheckpointId;
 use spo2_tracker_domain::measurement::Measurement;
 use spo2_tracker_domain::reconciliation::{AcceptedSource, OutcomeStatus};
@@ -36,6 +39,18 @@ const STYLES: &str = include_str!("../../../static/dashboard.css");
 
 /// The days the pending list covers when the operator names no range.
 const DEFAULT_RANGE_DAYS: i64 = 365;
+
+/// The days the trends cover when the operator names no range.
+const DEFAULT_TREND_DAYS: i64 = 14;
+
+/// The code of the filter that asks for every checkpoint.
+const ALL_CHECKPOINTS: &str = "all";
+
+/// The chart library of the dashboard.
+///
+/// The bundle ships with the backend, so the graphs work on a network without an
+/// internet connection.
+const CHART_BUNDLE: &str = include_str!("../../../static/chart.umd.js");
 
 /// Builds the router of the dashboard.
 pub fn router(state: ApiState) -> Router {
@@ -50,7 +65,9 @@ pub fn router(state: ApiState) -> Router {
             "/review/{record_id}/discard",
             get(discard_page).post(discard),
         )
+        .route("/trends", get(trends_page))
         .route("/dashboard.css", get(stylesheet))
+        .route("/chart.umd.js", get(chart_bundle))
         .fallback(unknown_page)
         .with_state(state)
 }
@@ -112,6 +129,14 @@ pub struct RangeQuery {
 #[derive(Deserialize)]
 pub struct ResultQuery {
     pub result: Option<String>,
+}
+
+/// The range and the checkpoint the trends show.
+#[derive(Deserialize)]
+pub struct TrendQuery {
+    pub from: Option<String>,
+    pub through: Option<String>,
+    pub checkpoint: Option<String>,
 }
 
 /// The page the operator signs in on.
@@ -234,6 +259,51 @@ struct ErrorPage {
     operator: String,
     form_token: String,
     message: String,
+}
+
+/// The page with the trends of the checkpoints.
+#[derive(Template)]
+#[template(path = "trends.html")]
+struct TrendsPage {
+    title: &'static str,
+    signed_in: bool,
+    operator: String,
+    form_token: String,
+    from: String,
+    through: String,
+    checkpoint_options: Vec<CheckpointOption>,
+    rows: Vec<TrendRow>,
+    chart_data: String,
+    feedback: String,
+}
+
+/// One checkpoint of the filter of the trends.
+struct CheckpointOption {
+    code: String,
+    label: String,
+    selected: bool,
+}
+
+/// One row of the table of the trends.
+struct TrendRow {
+    tracking_date: String,
+    checkpoint_label: String,
+    spo2: String,
+    heart_rate: String,
+    measured_at: String,
+    source: String,
+    status: String,
+}
+
+/// One checkpoint of the graphs of the trends.
+struct TrendSeries {
+    label: String,
+    /// The saturation of every day, empty where the day is a gap.
+    spo2: Vec<Option<f64>>,
+    /// The heart rate of every day, empty where the day is a gap.
+    heart_rate: Vec<Option<f64>>,
+    /// The days that wait for a decision.
+    unresolved: Vec<usize>,
 }
 
 /// The page the operator signs in on.
@@ -668,6 +738,254 @@ async fn stylesheet() -> Response {
         .headers_mut()
         .insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
     response
+}
+
+/// The trend of the checkpoints over a range of days.
+///
+/// The graphs and the table show the same outcome of every checkpoint, so a value in the
+/// graph and a row in the table always agree.
+async fn trends_page(
+    State(state): State<ApiState>,
+    headers: HeaderMap,
+    query: Result<Query<TrendQuery>, QueryRejection>,
+) -> Response {
+    let session = match admin::session_of(&state, &headers).await {
+        Ok(session) => session,
+        Err(refusal) if refusal.status() == StatusCode::UNAUTHORIZED => {
+            return redirect(StatusCode::SEE_OTHER, "/dashboard/sign-in")
+        }
+        Err(refusal) => return refusal,
+    };
+
+    let today = state.clock.now().date_naive();
+    let mut from = today - Duration::days(DEFAULT_TREND_DAYS);
+    let mut through = today;
+    let mut checkpoint = None;
+    let mut feedback = String::new();
+
+    if let Ok(Query(range)) = query {
+        if let Some(value) = range.from {
+            match NaiveDate::parse_from_str(&value, "%Y-%m-%d") {
+                Ok(date) => from = date,
+                Err(_) => feedback = format!("The start date {value} is not a date."),
+            }
+        }
+        if let Some(value) = range.through {
+            match NaiveDate::parse_from_str(&value, "%Y-%m-%d") {
+                Ok(date) => through = date,
+                Err(_) => feedback = format!("The end date {value} is not a date."),
+            }
+        }
+        if let Some(value) = range.checkpoint {
+            if value != ALL_CHECKPOINTS {
+                match CheckpointId::from_code(&value) {
+                    Some(id) => checkpoint = Some(id),
+                    None => feedback = format!("The checkpoint {value} is not known."),
+                }
+            }
+        }
+    }
+
+    if through < from {
+        feedback = "The range ended before it started, so the last days are shown.".to_string();
+        from = today - Duration::days(DEFAULT_TREND_DAYS);
+        through = today;
+    }
+    if (through - from).num_days() >= MAXIMUM_RANGE_DAYS {
+        feedback =
+            format!("The range is limited to {MAXIMUM_RANGE_DAYS} days, so it was shortened.");
+        through = from + Duration::days(MAXIMUM_RANGE_DAYS - 1);
+    }
+
+    let trends = Trends::new(state.review.clone());
+    let points = match trends.query(from, through, checkpoint).await {
+        Ok(points) => points,
+        Err(TrendError::InvalidRequest(detail)) => {
+            feedback = format!("The range is not usable: {detail}");
+            Vec::new()
+        }
+        Err(TrendError::Storage(failure)) => {
+            return problem(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "temporarily_unavailable",
+                Some(failure.reason),
+            )
+        }
+    };
+
+    let operator = operator_label(&state, &session).await;
+    let model = trends_model(
+        &points, from, through, checkpoint, &session, operator, feedback,
+    );
+    html(model)
+}
+
+/// The chart library of the dashboard.
+async fn chart_bundle() -> Response {
+    let mut response = (StatusCode::OK, CHART_BUNDLE).into_response();
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        "text/javascript; charset=utf-8".parse().unwrap(),
+    );
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
+    response
+}
+
+/// The model of the page with the trends.
+fn trends_model(
+    points: &[TrendPoint],
+    from: NaiveDate,
+    through: NaiveDate,
+    checkpoint: Option<CheckpointId>,
+    session: &AdminSession,
+    operator: String,
+    feedback: String,
+) -> TrendsPage {
+    let slots: Vec<CheckpointId> = match checkpoint {
+        Some(checkpoint) => vec![checkpoint],
+        None => CheckpointId::ALL.to_vec(),
+    };
+
+    let days = (through - from).num_days() as usize + 1;
+    let mut series: Vec<TrendSeries> = slots
+        .iter()
+        .map(|slot| TrendSeries {
+            label: checkpoint_label(*slot).to_string(),
+            spo2: vec![None; days],
+            heart_rate: vec![None; days],
+            unresolved: Vec::new(),
+        })
+        .collect();
+
+    let mut rows = Vec::with_capacity(points.len());
+    for point in points {
+        let slot = slots
+            .iter()
+            .position(|slot| *slot == point.checkpoint_id)
+            .unwrap_or(0);
+        let day = (point.tracking_date - from).num_days() as usize;
+        if day >= days {
+            continue;
+        }
+
+        if let Some(measurement) = point.outcome.measurement() {
+            series[slot].spo2[day] = Some(measurement.spo2().percent());
+            series[slot].heart_rate[day] = Some(measurement.heart_rate().beats_per_minute() as f64);
+        }
+        if matches!(point.outcome, TrendOutcome::Unresolved) {
+            series[slot].unresolved.push(day);
+        }
+
+        let (spo2, heart_rate, measured_at, source, status) = describe(&point.outcome);
+        rows.push(TrendRow {
+            tracking_date: point.tracking_date.to_string(),
+            checkpoint_label: checkpoint_label(point.checkpoint_id).to_string(),
+            spo2,
+            heart_rate,
+            measured_at,
+            source,
+            status,
+        });
+    }
+
+    let labels: Vec<String> = (0..days)
+        .map(|day| {
+            (from + Duration::days(day as i64))
+                .format("%m-%d")
+                .to_string()
+        })
+        .collect();
+    let dates: Vec<String> = (0..days)
+        .map(|day| (from + Duration::days(day as i64)).to_string())
+        .collect();
+
+    let checkpoint_options = std::iter::once(CheckpointOption {
+        code: ALL_CHECKPOINTS.to_string(),
+        label: "Every checkpoint".to_string(),
+        selected: checkpoint.is_none(),
+    })
+    .chain(slots.iter().map(|slot| CheckpointOption {
+        code: slot.code().to_string(),
+        label: checkpoint_label(*slot).to_string(),
+        selected: checkpoint == Some(*slot),
+    }))
+    .collect();
+
+    TrendsPage {
+        title: "Trends",
+        signed_in: true,
+        operator,
+        form_token: session.form_token.clone(),
+        from: from.to_string(),
+        through: through.to_string(),
+        checkpoint_options,
+        rows,
+        chart_data: chart_data(&series, &labels, &dates),
+        feedback,
+    }
+}
+
+/// The values of one outcome, in words.
+fn describe(outcome: &TrendOutcome) -> (String, String, String, String, String) {
+    match outcome {
+        TrendOutcome::Device { measurement } => (
+            format!("{} %", measurement.spo2().percent()),
+            format!("{} bpm", measurement.heart_rate().beats_per_minute()),
+            format_measurement(*measurement),
+            "A reading of a phone".to_string(),
+            "Accepted".to_string(),
+        ),
+        TrendOutcome::Manual { measurement } => (
+            format!("{} %", measurement.spo2().percent()),
+            format!("{} bpm", measurement.heart_rate().beats_per_minute()),
+            format_measurement(*measurement),
+            "Entered by the operator".to_string(),
+            "Accepted".to_string(),
+        ),
+        TrendOutcome::Unresolved => (
+            "—".to_string(),
+            "—".to_string(),
+            "—".to_string(),
+            "A phone".to_string(),
+            "Waiting for a decision".to_string(),
+        ),
+        TrendOutcome::Discarded => (
+            "—".to_string(),
+            "—".to_string(),
+            "—".to_string(),
+            "A phone".to_string(),
+            "Discarded".to_string(),
+        ),
+        TrendOutcome::Missing => (
+            "—".to_string(),
+            "—".to_string(),
+            "—".to_string(),
+            "—".to_string(),
+            "No reading".to_string(),
+        ),
+    }
+}
+
+/// The data of the graphs, as the page carries it.
+fn chart_data(series: &[TrendSeries], labels: &[String], dates: &[String]) -> String {
+    let mut parts = Vec::with_capacity(series.len());
+    for one in series {
+        parts.push(serde_json::json!({
+            "label": one.label,
+            "spo2": one.spo2,
+            "heartRate": one.heart_rate,
+            "unresolved": one.unresolved,
+        }));
+    }
+    let chart = serde_json::json!({
+        "labels": labels,
+        "dates": dates,
+        "series": parts,
+    });
+    // A "<" would end the script block of the page, so it travels as an escape.
+    chart.to_string().replace('<', "\\u003c")
 }
 
 /// The page of a path that has no page.

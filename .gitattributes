@@ -4,3 +4,7 @@ android/gradlew.bat text eol=crlf
 # The migrations are embedded into the backend binary, so their bytes must stay the same
 # on every platform.
 *.sql text eol=lf
+
+# The vendored chart library is embedded into the backend binary as well, so its bytes
+# stay as upstream ships them.
+backend/static/chart.umd.js -text

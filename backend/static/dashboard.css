@@ -262,3 +262,16 @@ button:hover {
 .values {
   padding-left: 1.25rem;
 }
+
+.chart-box {
+  position: relative;
+  height: 22rem;
+  margin: 1rem 0 1.5rem;
+  padding: 0.75rem;
+  background: var(--panel);
+  border: 1px solid var(--line);
+}
+
+.chart-box canvas {
+  max-width: 100%;
+}

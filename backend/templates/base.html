@@ -13,6 +13,7 @@
       {% if signed_in %}
       <nav class="page-nav" aria-label="Dashboard">
         <a href="/dashboard/review">Pending reviews</a>
+        <a href="/dashboard/trends">Trends</a>
         <form method="post" action="/dashboard/sign-out" class="inline-form">
           <input type="hidden" name="csrf_token" value="{{ form_token }}" />
           <button type="submit" class="link-button">Sign out ({{ operator }})</button>

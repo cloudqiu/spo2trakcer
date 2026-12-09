@@ -10,6 +10,7 @@ pub mod pairing;
 pub mod ports;
 pub mod readiness;
 pub mod review;
+pub mod trends;
 
 pub use ports::{Readiness, ReadinessProbe};
 pub use readiness::CheckReadiness;

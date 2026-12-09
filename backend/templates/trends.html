@@ -1,0 +1,152 @@
+{% extends "base.html" %}
+
+{% block content %}
+{% if !feedback.is_empty() %}
+<p class="feedback" role="alert">{{ feedback }}</p>
+{% endif %}
+
+<form class="range-form" method="get" action="/dashboard/trends">
+  <span class="field">
+    <label for="from">From</label>
+    <input type="date" id="from" name="from" value="{{ from }}" />
+  </span>
+  <span class="field">
+    <label for="through">Through</label>
+    <input type="date" id="through" name="through" value="{{ through }}" />
+  </span>
+  <span class="field">
+    <label for="checkpoint">Checkpoint</label>
+    <select id="checkpoint" name="checkpoint">
+      {% for option in checkpoint_options %}
+      <option value="{{ option.code }}"{% if option.selected %} selected{% endif %}>{{ option.label }}</option>
+      {% endfor %}
+    </select>
+  </span>
+  <button type="submit">Show the range</button>
+</form>
+
+<section aria-labelledby="graphs-heading">
+  <h2 id="graphs-heading">The graphs</h2>
+  <p class="note">
+    A line breaks at a day without a reading. A mark under a day means a checkpoint of that day waits for a decision.
+    A discarded checkpoint is left out of the graphs.
+  </p>
+  <div class="chart-box">
+    <canvas id="spo2-chart" role="img" aria-label="The saturation of every day of the range">The exact values are in the table below.</canvas>
+  </div>
+  <div class="chart-box">
+    <canvas id="heart-rate-chart" role="img" aria-label="The heart rate of every day of the range">The exact values are in the table below.</canvas>
+  </div>
+</section>
+
+<section aria-labelledby="values-heading">
+  <h2 id="values-heading">The values</h2>
+  <table class="listing">
+    <caption>Every checkpoint of the range with its exact values</caption>
+    <thead>
+      <tr>
+        <th scope="col">Tracking date</th>
+        <th scope="col">Checkpoint</th>
+        <th scope="col">SpO₂</th>
+        <th scope="col">Heart rate</th>
+        <th scope="col">Measured at</th>
+        <th scope="col">Source</th>
+        <th scope="col">State</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in rows %}
+      <tr>
+        <td>{{ row.tracking_date }}</td>
+        <td>{{ row.checkpoint_label }}</td>
+        <td>{{ row.spo2 }}</td>
+        <td>{{ row.heart_rate }}</td>
+        <td>{{ row.measured_at }}</td>
+        <td>{{ row.source }}</td>
+        <td>{{ row.status }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+
+<script type="application/json" id="trend-data">{{ chart_data|safe }}</script>
+<script src="/dashboard/chart.umd.js"></script>
+<script>
+  (function () {
+    var data = JSON.parse(document.getElementById('trend-data').textContent);
+    var colors = ['#0b5fa5', '#8a2b0b', '#1d6b3f', '#6b3fa0'];
+
+    var marks = {
+      id: 'gapMarks',
+      afterDatasetsDraw: function (chart) {
+        var lists = chart.config.options.plugins.gapMarks.lists;
+        if (!lists) {
+          return;
+        }
+        var area = chart.chartArea;
+        var ctx = chart.ctx;
+        ctx.save();
+        for (var s = 0; s < lists.length; s++) {
+          var indexes = lists[s];
+          if (!indexes || indexes.length === 0) {
+            continue;
+          }
+          var dataset = chart.data.datasets[s];
+          ctx.fillStyle = dataset.borderColor;
+          for (var i = 0; i < indexes.length; i++) {
+            var x = chart.scales.x.getPixelForValue(indexes[i]) + s * 5 - 8;
+            ctx.fillRect(x, area.bottom - 13, 3, 9);
+          }
+        }
+        ctx.restore();
+      }
+    };
+
+    function build(canvasId, key, unit) {
+      var canvas = document.getElementById(canvasId);
+      if (!canvas || typeof Chart === 'undefined') {
+        return;
+      }
+      var datasets = [];
+      for (var s = 0; s < data.series.length; s++) {
+        var one = data.series[s];
+        datasets.push({
+          label: one.label,
+          data: one[key],
+          borderColor: colors[s % colors.length],
+          backgroundColor: colors[s % colors.length],
+          spanGaps: false,
+          borderWidth: 2,
+          pointRadius: 3,
+          tension: 0.2
+        });
+      }
+      new Chart(canvas.getContext('2d'), {
+        type: 'line',
+        data: { labels: data.labels, datasets: datasets },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          interaction: { mode: 'index', intersect: false },
+          plugins: {
+            legend: { position: 'bottom' },
+            gapMarks: { lists: data.series.map(function (one) { return one.unresolved; }) },
+            tooltip: {
+              callbacks: {
+                title: function (items) { return data.dates[items[0].dataIndex]; },
+                label: function (item) { return item.dataset.label + ': ' + item.parsed.y + ' ' + unit; }
+              }
+            }
+          },
+          scales: { y: { beginAtZero: false } }
+        },
+        plugins: [marks]
+      });
+    }
+
+    build('spo2-chart', 'spo2', '%');
+    build('heart-rate-chart', 'heartRate', 'bpm');
+  })();
+</script>
+{% endblock %}
