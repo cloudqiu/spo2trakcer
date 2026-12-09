@@ -768,3 +768,199 @@ async fn a_missing_range_is_refused() {
 
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 }
+
+#[tokio::test]
+async fn a_later_revision_of_the_kept_candidate_reopens_the_review() {
+    let (app, _) = harness().await;
+    let (cookie, token) = sign_in(&app).await;
+    let record_id = conflict(&app, &cookie, &token).await;
+
+    let (_, view) = checkpoint(&app, &cookie, &record_id).await;
+    let version = view["review_version"]
+        .as_str()
+        .expect("a version")
+        .to_string();
+    let candidate_id = view["candidates"][0]["candidate_id"]
+        .as_str()
+        .expect("a candidate")
+        .to_string();
+    let kept_reading = view["candidates"][0]["reading_id"]
+        .as_str()
+        .expect("a reading")
+        .to_string();
+
+    let (status, answer) = decide(
+        &app,
+        &cookie,
+        &token,
+        &record_id,
+        &version,
+        serde_json::json!({ "action": "keep_candidate", "candidate_id": candidate_id }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(answer["outcome"]["status"], "accepted");
+
+    // The phone corrects the reading it sent, and the checkpoint waits for a new look.
+    let upload_token = pair(&app, &cookie, &token, "Caregiver phone A").await;
+    let (status, _) = upload(
+        &app,
+        &upload_token,
+        vec![serde_json::json!({
+            "reading_id": kept_reading,
+            "revision": 2,
+            "tracking_date": TRACKING_DATE,
+            "checkpoint_id": "morning_quiet",
+            "measurement": {
+                "spo2_percent": 96.5,
+                "heart_rate_bpm": 67,
+                "measured_at": "2026-12-06T00:30:00Z",
+                "entered_time_zone": "Asia/Shanghai",
+                "entered_offset_minutes": 480
+            }
+        })],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, view) = checkpoint(&app, &cookie, &record_id).await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        view["outcome"]["status"], "needs_review",
+        "the changed reading waits for a new decision"
+    );
+    assert_eq!(view["decisions"].as_array().expect("a list").len(), 1);
+}
+
+#[tokio::test]
+async fn two_simultaneous_decisions_keep_one_of_them() {
+    let directory = std::path::Path::new("target").join("review-race");
+    std::fs::create_dir_all(&directory).expect("the test directory is created");
+    let path = directory.join(format!("spo2-{}.sqlite3", uuid::Uuid::new_v4()));
+
+    let store = Store::open(&path).await.expect("the database opens");
+    let app = api_with(store).await;
+    let (cookie, token) = sign_in(&app).await;
+    let record_id = conflict(&app, &cookie, &token).await;
+
+    let (_, view) = checkpoint(&app, &cookie, &record_id).await;
+    let version = view["review_version"]
+        .as_str()
+        .expect("a version")
+        .to_string();
+    let selection = serde_json::json!({ "action": "discard_all" });
+
+    let first = decide(
+        &app,
+        &cookie,
+        &token,
+        &record_id,
+        &version,
+        selection.clone(),
+    );
+    let second = decide(&app, &cookie, &token, &record_id, &version, selection);
+    let (first, second) = tokio::join!(first, second);
+
+    let statuses = [first.0, second.0];
+    assert!(
+        statuses.contains(&StatusCode::CREATED),
+        "one decision is written: {statuses:?}"
+    );
+    assert!(
+        statuses.contains(&StatusCode::CONFLICT),
+        "the other one is refused: {statuses:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_discard_survives_a_restart() {
+    let directory = std::path::Path::new("target").join("review-restart");
+    std::fs::create_dir_all(&directory).expect("the test directory is created");
+    let path = directory.join(format!("spo2-{}.sqlite3", uuid::Uuid::new_v4()));
+
+    let store = Store::open(&path).await.expect("the database opens");
+    let app = api_with(store).await;
+    let (cookie, token) = sign_in(&app).await;
+    let record_id = conflict(&app, &cookie, &token).await;
+
+    let (_, view) = checkpoint(&app, &cookie, &record_id).await;
+    let version = view["review_version"]
+        .as_str()
+        .expect("a version")
+        .to_string();
+
+    let (status, _) = decide(
+        &app,
+        &cookie,
+        &token,
+        &record_id,
+        &version,
+        serde_json::json!({ "action": "discard_all" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+
+    drop(app);
+
+    let store = Store::open(&path).await.expect("the database opens again");
+    let app = api_with(store).await;
+    let (cookie, _) = sign_in(&app).await;
+
+    let (status, view) = checkpoint(&app, &cookie, &record_id).await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(view["outcome"]["status"], "discarded");
+    assert_eq!(view["decisions"].as_array().expect("a list").len(), 1);
+}
+
+#[tokio::test]
+async fn a_replacement_survives_a_restart() {
+    let directory = std::path::Path::new("target").join("review-restart");
+    std::fs::create_dir_all(&directory).expect("the test directory is created");
+    let path = directory.join(format!("spo2-{}.sqlite3", uuid::Uuid::new_v4()));
+
+    let store = Store::open(&path).await.expect("the database opens");
+    let app = api_with(store).await;
+    let (cookie, token) = sign_in(&app).await;
+    let record_id = conflict(&app, &cookie, &token).await;
+
+    let (_, view) = checkpoint(&app, &cookie, &record_id).await;
+    let version = view["review_version"]
+        .as_str()
+        .expect("a version")
+        .to_string();
+
+    let (status, _) = decide(
+        &app,
+        &cookie,
+        &token,
+        &record_id,
+        &version,
+        serde_json::json!({
+            "action": "enter_replacement",
+            "measurement": {
+                "spo2_percent": 98,
+                "heart_rate_bpm": 86,
+                "measured_at": "2026-12-06T00:32:00Z",
+                "entered_time_zone": "Asia/Shanghai",
+                "entered_offset_minutes": 480
+            }
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+
+    drop(app);
+
+    let store = Store::open(&path).await.expect("the database opens again");
+    let app = api_with(store).await;
+    let (cookie, _) = sign_in(&app).await;
+
+    let (status, view) = checkpoint(&app, &cookie, &record_id).await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(view["outcome"]["status"], "accepted");
+    assert_eq!(view["outcome"]["source"], "manual");
+    assert_eq!(view["decisions"].as_array().expect("a list").len(), 1);
+}

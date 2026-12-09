@@ -99,11 +99,19 @@ impl std::fmt::Display for CandidateError {
 impl std::error::Error for CandidateError {}
 
 /// What the operator chose for the checkpoint.
+///
+/// A decision keeps the values it acted on, so the history of a review stays readable
+/// even when the candidate it named changes later.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ReviewSelection {
-    KeepCandidate { reading_id: Uuid },
+    KeepCandidate {
+        reading_id: Uuid,
+        measurement: Measurement,
+    },
     DiscardAll,
-    EnterReplacement { measurement: Measurement },
+    EnterReplacement {
+        measurement: Measurement,
+    },
 }
 
 /// An operator decision. Decisions are immutable and stay in the checkpoint's history.
@@ -367,18 +375,25 @@ impl Checkpoint {
         }
 
         match &selection {
-            ReviewSelection::KeepCandidate { reading_id } => {
-                let candidate = self
+            ReviewSelection::KeepCandidate {
+                reading_id,
+                measurement,
+            } => {
+                // The candidate has to be part of the checkpoint, and the values the
+                // operator acted on become the accepted reading.
+                if !self
                     .candidates
                     .iter()
-                    .find(|candidate| candidate.reading_id() == *reading_id)
-                    .ok_or(ReviewError::UnknownCandidate {
+                    .any(|candidate| candidate.reading_id() == *reading_id)
+                {
+                    return Err(ReviewError::UnknownCandidate {
                         reading_id: *reading_id,
-                    })?;
+                    });
+                }
                 self.outcome = CheckpointOutcome::Accepted(AcceptedReading {
-                    measurement: *candidate.measurement(),
+                    measurement: *measurement,
                     source: AcceptedSource::Device,
-                    reading_id: Some(candidate.reading_id()),
+                    reading_id: Some(*reading_id),
                 });
             }
             ReviewSelection::DiscardAll => {
@@ -480,17 +495,21 @@ fn restored_outcome(
     };
 
     let base = match decision.selection() {
-        ReviewSelection::KeepCandidate { reading_id } => {
-            match candidates
+        ReviewSelection::KeepCandidate {
+            reading_id,
+            measurement,
+        } => {
+            if candidates
                 .iter()
-                .find(|candidate| candidate.reading_id() == *reading_id)
+                .any(|candidate| candidate.reading_id() == *reading_id)
             {
-                Some(candidate) => CheckpointOutcome::Accepted(AcceptedReading {
-                    measurement: *candidate.measurement(),
+                CheckpointOutcome::Accepted(AcceptedReading {
+                    measurement: *measurement,
                     source: AcceptedSource::Device,
                     reading_id: Some(*reading_id),
-                }),
-                None => CheckpointOutcome::NeedsReview,
+                })
+            } else {
+                CheckpointOutcome::NeedsReview
             }
         }
         ReviewSelection::DiscardAll => CheckpointOutcome::Discarded,

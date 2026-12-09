@@ -190,6 +190,7 @@ fn keeping_a_candidate_records_the_decision() {
             checkpoint.version(),
             ReviewSelection::KeepCandidate {
                 reading_id: Uuid::from_u128(0x3000_0000_0000_4000_8000_0000_0000_0001),
+                measurement: measurement(97.0, 88, 30),
             },
             REVIEWER,
             decided_at(),
@@ -366,6 +367,7 @@ fn an_unknown_candidate_cannot_be_kept() {
             checkpoint.version(),
             ReviewSelection::KeepCandidate {
                 reading_id: Uuid::from_u128(0x3000_0000_0000_4000_8000_0000_0000_0099),
+                measurement: measurement(97.0, 88, 30),
             },
             REVIEWER,
             decided_at(),
@@ -396,6 +398,7 @@ fn a_later_divergent_submission_reopens_review_and_keeps_the_earlier_decision() 
             checkpoint.version(),
             ReviewSelection::KeepCandidate {
                 reading_id: Uuid::from_u128(0x3000_0000_0000_4000_8000_0000_0000_0001),
+                measurement: measurement(97.0, 88, 30),
             },
             REVIEWER,
             decided_at(),
@@ -435,6 +438,7 @@ fn an_equivalent_submission_after_a_decision_keeps_the_outcome() {
             checkpoint.version(),
             ReviewSelection::KeepCandidate {
                 reading_id: Uuid::from_u128(0x3000_0000_0000_4000_8000_0000_0000_0001),
+                measurement: measurement(97.0, 88, 30),
             },
             REVIEWER,
             decided_at(),
@@ -509,6 +513,7 @@ fn a_restored_checkpoint_with_a_kept_candidate_is_accepted() {
     );
     let decisions = vec![decision(ReviewSelection::KeepCandidate {
         reading_id: kept.reading_id(),
+        measurement: *kept.measurement(),
     })];
 
     let checkpoint = Checkpoint::restored(
@@ -577,6 +582,7 @@ fn a_later_candidate_reopens_the_review() {
     );
     let decisions = vec![decision(ReviewSelection::KeepCandidate {
         reading_id: kept.reading_id(),
+        measurement: *kept.measurement(),
     })];
 
     let checkpoint = Checkpoint::restored(
@@ -607,6 +613,7 @@ fn a_later_candidate_that_agrees_keeps_the_outcome() {
     );
     let decisions = vec![decision(ReviewSelection::KeepCandidate {
         reading_id: kept.reading_id(),
+        measurement: *kept.measurement(),
     })];
 
     let checkpoint = Checkpoint::restored(

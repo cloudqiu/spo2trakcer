@@ -264,12 +264,13 @@ impl<S: ReviewStore> Review<S> {
             reviewer_label: reviewer.label.clone(),
             action: action_of(decision.selection()).to_string(),
             candidate_reading_id: match decision.selection() {
-                ReviewSelection::KeepCandidate { reading_id } => Some(reading_id.to_string()),
+                ReviewSelection::KeepCandidate { reading_id, .. } => Some(reading_id.to_string()),
                 _ => None,
             },
             measurement: match decision.selection() {
+                ReviewSelection::KeepCandidate { measurement, .. } => Some(*measurement),
                 ReviewSelection::EnterReplacement { measurement } => Some(*measurement),
-                _ => None,
+                ReviewSelection::DiscardAll => None,
             },
             reviewed_version: decision.reviewed_version().value(),
             decided_at: decision.decided_at(),
@@ -356,7 +357,7 @@ fn checkpoint_of(stored: &StoredCheckpoint) -> Result<Checkpoint, ReviewError> {
 
     let mut decisions = Vec::with_capacity(stored.decisions.len());
     for decision in &stored.decisions {
-        decisions.push(decision_of(decision)?);
+        decisions.push(decision_of(decision, &stored.candidates)?);
     }
 
     Ok(Checkpoint::restored(
@@ -385,7 +386,10 @@ fn candidate_of(stored: &StoredCandidate) -> Result<Candidate, ReviewError> {
 }
 
 /// The domain decision of a stored one.
-fn decision_of(stored: &StoredDecision) -> Result<ReviewDecision, ReviewError> {
+fn decision_of(
+    stored: &StoredDecision,
+    candidates: &[StoredCandidate],
+) -> Result<ReviewDecision, ReviewError> {
     let selection = match stored.action.as_str() {
         "keep_candidate" => {
             let reading_id = stored
@@ -397,7 +401,22 @@ fn decision_of(stored: &StoredDecision) -> Result<ReviewDecision, ReviewError> {
                     ))
                 })
                 .and_then(parse_uuid)?;
-            ReviewSelection::KeepCandidate { reading_id }
+            let measurement = match stored.measurement {
+                Some(measurement) => measurement,
+                None => candidates
+                    .iter()
+                    .find(|candidate| parse_uuid(&candidate.reading_id).ok() == Some(reading_id))
+                    .map(|candidate| candidate.measurement)
+                    .ok_or_else(|| {
+                        ReviewError::Storage(StorageFailure::new(
+                            "the kept decision lost its measurement".to_string(),
+                        ))
+                    })?,
+            };
+            ReviewSelection::KeepCandidate {
+                reading_id,
+                measurement,
+            }
         }
         "discard_all" => ReviewSelection::DiscardAll,
         "enter_replacement" => {
@@ -442,13 +461,13 @@ fn selection_of(
                 })?;
             Ok(ReviewSelection::KeepCandidate {
                 reading_id: candidate.reading_id(),
+                measurement: *candidate.measurement(),
             })
         }
         SelectionRequest::DiscardAll => Ok(ReviewSelection::DiscardAll),
         SelectionRequest::EnterReplacement { measurement } => {
-            let measurement = measurement_of(&measurement).map_err(|error| {
-                ReviewError::InvalidRequest(error.reason)
-            })?;
+            let measurement = measurement_of(&measurement)
+                .map_err(|error| ReviewError::InvalidRequest(error.reason))?;
             Ok(ReviewSelection::EnterReplacement { measurement })
         }
     }
