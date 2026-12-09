@@ -143,7 +143,7 @@ fn candidates_that_agree_share_the_outcome() {
         Candidate::new(Uuid::new_v4(), Uuid::new_v4(), 1, value).expect("a candidate"),
     ];
 
-    let outcome = Checkpoint::outcome_of(&candidates);
+    let outcome = Checkpoint::outcome_of_candidates(&candidates);
 
     assert_eq!(outcome.status(), OutcomeStatus::Accepted);
 }
@@ -157,12 +157,15 @@ fn candidates_that_differ_need_a_review() {
             .expect("a candidate"),
     ];
 
-    let outcome = Checkpoint::outcome_of(&candidates);
+    let outcome = Checkpoint::outcome_of_candidates(&candidates);
 
     assert_eq!(outcome.status(), OutcomeStatus::NeedsReview);
 }
 
 #[test]
 fn a_checkpoint_without_candidates_is_missing() {
-    assert_eq!(Checkpoint::outcome_of(&[]).status(), OutcomeStatus::Missing);
+    assert_eq!(
+        Checkpoint::outcome_of_candidates(&[]).status(),
+        OutcomeStatus::Missing
+    );
 }

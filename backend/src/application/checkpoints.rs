@@ -31,7 +31,7 @@ pub fn domain_checkpoint(stored: &StoredCheckpoint) -> Result<Checkpoint, Storag
     for candidate in &stored.candidates {
         let domain_candidate = candidate_of(candidate)?;
         if let Some(decided_at) = decided_at {
-            if candidate.recorded_at > decided_at {
+            if candidate.recorded_at >= decided_at {
                 later.push(domain_candidate.clone());
             }
         }

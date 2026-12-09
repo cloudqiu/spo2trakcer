@@ -426,7 +426,7 @@ impl Checkpoint {
     }
 
     fn resolve_from_candidates(&self) -> CheckpointOutcome {
-        Self::outcome_of(&self.candidates)
+        Self::outcome_of_candidates(&self.candidates)
     }
 
     /// Rebuilds a checkpoint from the facts the database holds.
@@ -459,8 +459,9 @@ impl Checkpoint {
     ///
     /// Candidates that agree on their values and their instant share one accepted
     /// reading, and candidates that differ need a review. The operator's decisions are not
-    /// part of this: the review flow applies them to the snapshot it loaded.
-    pub fn outcome_of(candidates: &[Candidate]) -> CheckpointOutcome {
+    /// part of this: a checkpoint that was decided is rebuilt with `restored`, which
+    /// takes the decisions into account.
+    pub fn outcome_of_candidates(candidates: &[Candidate]) -> CheckpointOutcome {
         let Some(first) = candidates.first() else {
             return CheckpointOutcome::Missing;
         };
@@ -491,7 +492,7 @@ fn restored_outcome(
     discarded: &[Measurement],
 ) -> CheckpointOutcome {
     let Some(decision) = decisions.last() else {
-        return Checkpoint::outcome_of(candidates);
+        return Checkpoint::outcome_of_candidates(candidates);
     };
 
     let base = match decision.selection() {
