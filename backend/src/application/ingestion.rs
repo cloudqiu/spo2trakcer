@@ -217,7 +217,7 @@ impl<S: IngestionStore> Ingestion<S> {
                     ),
                     measurement,
                 }),
-                Err(()) => items.push(PreparedItem::Rejected {
+                Err(_) => items.push(PreparedItem::Rejected {
                     reading_id: reading.reading_id,
                     revision: reading.revision,
                     error: ItemError::InvalidMeasurement,
@@ -236,18 +236,40 @@ impl<S: IngestionStore> Ingestion<S> {
     }
 }
 
+/// Why a measurement is not usable.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InvalidMeasurement {
+    pub reason: String,
+}
+
+impl std::fmt::Display for InvalidMeasurement {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "the measurement is not usable: {}", self.reason)
+    }
+}
+
+impl std::error::Error for InvalidMeasurement {}
+
 /// Turns the values that arrived into a measurement of the domain.
 ///
 /// The time zone has to be known and the offset has to belong to it, otherwise the
 /// measurement is not usable.
-fn measurement_of(request: &MeasurementRequest) -> Result<Measurement, ()> {
+pub fn measurement_of(request: &MeasurementRequest) -> Result<Measurement, InvalidMeasurement> {
     let zone = request
         .entered_time_zone
         .parse::<chrono_tz::Tz>()
-        .map_err(|_| ())?;
-    let beats = u16::try_from(request.heart_rate_bpm).map_err(|_| ())?;
-    let saturation = SpO2::new(request.spo2_percent).map_err(|_| ())?;
-    let heart_rate = HeartRate::new(beats).map_err(|_| ())?;
+        .map_err(|error| InvalidMeasurement {
+            reason: format!("the time zone is unknown: {error}"),
+        })?;
+    let beats = u16::try_from(request.heart_rate_bpm).map_err(|_| InvalidMeasurement {
+        reason: "the heart rate is not a number of beats".to_string(),
+    })?;
+    let saturation = SpO2::new(request.spo2_percent).map_err(|error| InvalidMeasurement {
+        reason: error.to_string(),
+    })?;
+    let heart_rate = HeartRate::new(beats).map_err(|error| InvalidMeasurement {
+        reason: error.to_string(),
+    })?;
     Measurement::new(
         saturation,
         heart_rate,
@@ -255,5 +277,7 @@ fn measurement_of(request: &MeasurementRequest) -> Result<Measurement, ()> {
         zone,
         request.entered_offset_minutes,
     )
-    .map_err(|_| ())
+    .map_err(|error| InvalidMeasurement {
+        reason: error.to_string(),
+    })
 }

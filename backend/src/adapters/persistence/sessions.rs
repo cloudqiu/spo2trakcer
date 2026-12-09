@@ -58,6 +58,32 @@ impl SessionStore for SqliteSessionStore {
         })
     }
 
+    fn load_operator_by_id(
+        &self,
+        operator_id: String,
+    ) -> BoxFuture<Result<Option<StoredOperator>, StorageFailure>> {
+        let pool = self.pool.clone();
+        Box::pin(async move {
+            let row = sqlx::query(
+                "SELECT id, username, password_hash, updated_at FROM operators WHERE id = ?",
+            )
+            .bind(&operator_id)
+            .fetch_optional(&pool)
+            .await
+            .map_err(failure)?;
+
+            match row {
+                Some(row) => Ok(Some(StoredOperator {
+                    id: row.get("id"),
+                    username: row.get("username"),
+                    password_hash: row.get("password_hash"),
+                    updated_at: moment(row.get("updated_at"))?,
+                })),
+                None => Ok(None),
+            }
+        })
+    }
+
     fn save_operator(&self, operator: StoredOperator) -> BoxFuture<Result<(), StorageFailure>> {
         let pool = self.pool.clone();
         Box::pin(async move {

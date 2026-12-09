@@ -8,6 +8,7 @@ pub mod ingestion;
 pub mod pairing;
 pub mod ports;
 pub mod readiness;
+pub mod review;
 
 pub use ports::{Readiness, ReadinessProbe};
 pub use readiness::CheckReadiness;

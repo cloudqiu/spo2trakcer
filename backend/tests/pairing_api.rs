@@ -11,6 +11,7 @@ use spo2_tracker_backend::adapters::http::{api_router, ApiState};
 use spo2_tracker_backend::adapters::persistence::devices::SqliteDeviceStore;
 use spo2_tracker_backend::adapters::persistence::identity::SqliteIdentityStore;
 use spo2_tracker_backend::adapters::persistence::ingestion::SqliteIngestionStore;
+use spo2_tracker_backend::adapters::persistence::review::SqliteReviewStore;
 use spo2_tracker_backend::adapters::persistence::sessions::SqliteSessionStore;
 use spo2_tracker_backend::adapters::persistence::Store;
 use spo2_tracker_backend::application::auth;
@@ -70,6 +71,7 @@ async fn api_with(store: Store) -> Router {
             identities: Arc::new(identities),
             devices: Arc::new(devices),
             ingestion: Arc::new(SqliteIngestionStore::new(store.pool().clone())),
+            review: Arc::new(SqliteReviewStore::new(store.pool().clone())),
             endpoint: "https://192.168.1.42:8443/api/v1".to_string(),
             server_key_sha256: FINGERPRINT.to_string(),
             admin_enabled: true,

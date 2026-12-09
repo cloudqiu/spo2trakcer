@@ -22,6 +22,11 @@ impl ReviewVersion {
         Self(1)
     }
 
+    /// The version a stored checkpoint carries.
+    pub fn new(value: u64) -> Self {
+        Self(value.max(1))
+    }
+
     pub fn value(self) -> u64 {
         self.0
     }
@@ -112,6 +117,23 @@ pub struct ReviewDecision {
 }
 
 impl ReviewDecision {
+    /// Builds a decision out of the facts the database holds.
+    pub fn new(
+        decision_id: Uuid,
+        decided_at: DateTime<Utc>,
+        reviewer: Uuid,
+        reviewed_version: ReviewVersion,
+        selection: ReviewSelection,
+    ) -> Self {
+        Self {
+            decision_id,
+            decided_at,
+            reviewer,
+            reviewed_version,
+            selection,
+        }
+    }
+
     pub fn decision_id(&self) -> Uuid {
         self.decision_id
     }
@@ -392,6 +414,32 @@ impl Checkpoint {
         Self::outcome_of(&self.candidates)
     }
 
+    /// Rebuilds a checkpoint from the facts the database holds.
+    ///
+    /// The candidates are the newest revision of every reading of the checkpoint, the
+    /// decisions are the history of the operator, the discarded values are the candidates
+    /// that were discarded, and the later candidates are the ones that arrived after the
+    /// last decision. The outcome follows from them: the last decision decides the base
+    /// state, and a later candidate that differs from it reopens the review.
+    pub fn restored(
+        key: CheckpointKey,
+        version: ReviewVersion,
+        candidates: Vec<Candidate>,
+        later: Vec<Candidate>,
+        decisions: Vec<ReviewDecision>,
+        discarded: Vec<Measurement>,
+    ) -> Self {
+        let outcome = restored_outcome(&candidates, &later, &decisions, &discarded);
+        Self {
+            key,
+            candidates,
+            outcome,
+            decisions,
+            discarded,
+            version,
+        }
+    }
+
     /// The outcome of a checkpoint that only has candidates.
     ///
     /// Candidates that agree on their values and their instant share one accepted
@@ -413,6 +461,72 @@ impl Checkpoint {
         } else {
             CheckpointOutcome::NeedsReview
         }
+    }
+}
+
+/// The outcome a restored checkpoint starts from.
+///
+/// A checkpoint without decisions takes the outcome of its candidates. A kept candidate
+/// and an entered replacement are the accepted state, and a discard is a gap. Candidates
+/// that differ from that state reopen the review.
+fn restored_outcome(
+    candidates: &[Candidate],
+    later: &[Candidate],
+    decisions: &[ReviewDecision],
+    discarded: &[Measurement],
+) -> CheckpointOutcome {
+    let Some(decision) = decisions.last() else {
+        return Checkpoint::outcome_of(candidates);
+    };
+
+    let base = match decision.selection() {
+        ReviewSelection::KeepCandidate { reading_id } => {
+            match candidates
+                .iter()
+                .find(|candidate| candidate.reading_id() == *reading_id)
+            {
+                Some(candidate) => CheckpointOutcome::Accepted(AcceptedReading {
+                    measurement: *candidate.measurement(),
+                    source: AcceptedSource::Device,
+                    reading_id: Some(*reading_id),
+                }),
+                None => CheckpointOutcome::NeedsReview,
+            }
+        }
+        ReviewSelection::DiscardAll => CheckpointOutcome::Discarded,
+        ReviewSelection::EnterReplacement { measurement } => {
+            CheckpointOutcome::Accepted(AcceptedReading {
+                measurement: *measurement,
+                source: AcceptedSource::Manual,
+                reading_id: None,
+            })
+        }
+    };
+
+    match &base {
+        CheckpointOutcome::Accepted(accepted) => {
+            if later.iter().any(|candidate| {
+                !candidate
+                    .measurement()
+                    .same_reading_as(accepted.measurement())
+            }) {
+                CheckpointOutcome::NeedsReview
+            } else {
+                base
+            }
+        }
+        CheckpointOutcome::Discarded => {
+            if later.iter().any(|candidate| {
+                !discarded
+                    .iter()
+                    .any(|value| value.same_reading_as(candidate.measurement()))
+            }) {
+                CheckpointOutcome::NeedsReview
+            } else {
+                base
+            }
+        }
+        _ => base,
     }
 }
 

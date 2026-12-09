@@ -12,7 +12,7 @@ use spo2_tracker_domain::checkpoint::{CheckpointId, CheckpointKey};
 use spo2_tracker_domain::measurement::{HeartRate, Measurement, SpO2};
 use spo2_tracker_domain::reconciliation::{
     AcceptedSource, Candidate, Checkpoint, CheckpointOutcome, IgnoredReason, OutcomeStatus,
-    ReviewError, ReviewSelection, SubmissionOutcome,
+    ReviewDecision, ReviewError, ReviewSelection, ReviewVersion, SubmissionOutcome,
 };
 
 const REVIEWER: Uuid = Uuid::from_u128(0x9000_0000_0000_4000_8000_0000_0000_0001);
@@ -451,4 +451,172 @@ fn an_equivalent_submission_after_a_decision_keeps_the_outcome() {
     assert_eq!(checkpoint.outcome().status(), OutcomeStatus::Accepted);
     assert_eq!(checkpoint.decisions().len(), 1);
     assert_eq!(checkpoint.candidates().len(), 3);
+}
+
+/// A decision the operator made.
+fn decision(selection: ReviewSelection) -> ReviewDecision {
+    ReviewDecision::new(
+        Uuid::from_u128(0x7000_0000_0000_4000_8000_0000_0000_0001),
+        decided_at(),
+        REVIEWER,
+        ReviewVersion::new(2),
+        selection,
+    )
+}
+
+#[test]
+fn a_restored_checkpoint_without_decisions_takes_the_outcome_of_its_candidates() {
+    let candidates = vec![
+        candidate(
+            0x3000_0000_0000_4000_8000_0000_0000_0001,
+            0x2000_0000_0000_4000_8000_0000_0000_0001,
+            1,
+            measurement(97.0, 88, 30),
+        ),
+        candidate(
+            0x3000_0000_0000_4000_8000_0000_0000_0002,
+            0x2000_0000_0000_4000_8000_0000_0000_0002,
+            1,
+            measurement(98.0, 84, 35),
+        ),
+    ];
+
+    let checkpoint = Checkpoint::restored(
+        key(),
+        ReviewVersion::new(3),
+        candidates,
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+    );
+
+    assert_eq!(checkpoint.outcome().status(), OutcomeStatus::NeedsReview);
+}
+
+#[test]
+fn a_restored_checkpoint_with_a_kept_candidate_is_accepted() {
+    let kept = candidate(
+        0x3000_0000_0000_4000_8000_0000_0000_0001,
+        0x2000_0000_0000_4000_8000_0000_0000_0001,
+        1,
+        measurement(97.0, 88, 30),
+    );
+    let other = candidate(
+        0x3000_0000_0000_4000_8000_0000_0000_0002,
+        0x2000_0000_0000_4000_8000_0000_0000_0002,
+        1,
+        measurement(98.0, 84, 35),
+    );
+    let decisions = vec![decision(ReviewSelection::KeepCandidate {
+        reading_id: kept.reading_id(),
+    })];
+
+    let checkpoint = Checkpoint::restored(
+        key(),
+        ReviewVersion::new(4),
+        vec![kept.clone(), other],
+        Vec::new(),
+        decisions,
+        Vec::new(),
+    );
+
+    assert_eq!(checkpoint.outcome().status(), OutcomeStatus::Accepted);
+    let accepted = match checkpoint.outcome() {
+        CheckpointOutcome::Accepted(accepted) => accepted,
+        other => panic!("expected an accepted outcome, got {other:?}"),
+    };
+    assert_eq!(accepted.source(), AcceptedSource::Device);
+}
+
+#[test]
+fn a_restored_checkpoint_with_a_discard_is_a_gap() {
+    let candidates = vec![
+        candidate(
+            0x3000_0000_0000_4000_8000_0000_0000_0001,
+            0x2000_0000_0000_4000_8000_0000_0000_0001,
+            1,
+            measurement(97.0, 88, 30),
+        ),
+        candidate(
+            0x3000_0000_0000_4000_8000_0000_0000_0002,
+            0x2000_0000_0000_4000_8000_0000_0000_0002,
+            1,
+            measurement(98.0, 84, 35),
+        ),
+    ];
+    let discarded: Vec<Measurement> = candidates
+        .iter()
+        .map(|candidate| *candidate.measurement())
+        .collect();
+
+    let checkpoint = Checkpoint::restored(
+        key(),
+        ReviewVersion::new(4),
+        candidates.clone(),
+        Vec::new(),
+        vec![decision(ReviewSelection::DiscardAll)],
+        discarded,
+    );
+
+    assert_eq!(checkpoint.outcome().status(), OutcomeStatus::Discarded);
+}
+
+#[test]
+fn a_later_candidate_reopens_the_review() {
+    let kept = candidate(
+        0x3000_0000_0000_4000_8000_0000_0000_0001,
+        0x2000_0000_0000_4000_8000_0000_0000_0001,
+        1,
+        measurement(97.0, 88, 30),
+    );
+    let later = candidate(
+        0x3000_0000_0000_4000_8000_0000_0000_0004,
+        0x2000_0000_0000_4000_8000_0000_0000_0004,
+        1,
+        measurement(95.0, 70, 40),
+    );
+    let decisions = vec![decision(ReviewSelection::KeepCandidate {
+        reading_id: kept.reading_id(),
+    })];
+
+    let checkpoint = Checkpoint::restored(
+        key(),
+        ReviewVersion::new(5),
+        vec![kept, later.clone()],
+        vec![later],
+        decisions,
+        Vec::new(),
+    );
+
+    assert_eq!(checkpoint.outcome().status(), OutcomeStatus::NeedsReview);
+}
+
+#[test]
+fn a_later_candidate_that_agrees_keeps_the_outcome() {
+    let kept = candidate(
+        0x3000_0000_0000_4000_8000_0000_0000_0001,
+        0x2000_0000_0000_4000_8000_0000_0000_0001,
+        1,
+        measurement(97.0, 88, 30),
+    );
+    let later = candidate(
+        0x3000_0000_0000_4000_8000_0000_0000_0004,
+        0x2000_0000_0000_4000_8000_0000_0000_0004,
+        1,
+        measurement(97.0, 88, 30),
+    );
+    let decisions = vec![decision(ReviewSelection::KeepCandidate {
+        reading_id: kept.reading_id(),
+    })];
+
+    let checkpoint = Checkpoint::restored(
+        key(),
+        ReviewVersion::new(5),
+        vec![kept, later.clone()],
+        vec![later],
+        decisions,
+        Vec::new(),
+    );
+
+    assert_eq!(checkpoint.outcome().status(), OutcomeStatus::Accepted);
 }

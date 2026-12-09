@@ -7,6 +7,7 @@
 pub mod devices;
 pub mod identity;
 pub mod ingestion;
+pub mod review;
 pub mod sessions;
 
 use std::future::Future;

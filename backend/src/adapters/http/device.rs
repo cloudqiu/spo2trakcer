@@ -10,11 +10,11 @@ use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::adapters::http::{pairing_failure, problem, ApiState};
+use crate::adapters::http::{pairing_failure, problem, ApiState, MeasurementBody};
 use crate::application::ingestion::{
     CheckpointState, Ingestion, IngestionError, ItemError, MeasurementRequest, ReceiptStatus,
     RevisionRequest, UploadReceipt,
@@ -100,17 +100,6 @@ pub struct RevisionBody {
     pub tracking_date: NaiveDate,
     pub checkpoint_id: CheckpointCode,
     pub measurement: MeasurementBody,
-}
-
-/// The values of one measurement.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct MeasurementBody {
-    pub spo2_percent: f64,
-    pub heart_rate_bpm: i64,
-    pub measured_at: DateTime<Utc>,
-    pub entered_time_zone: String,
-    pub entered_offset_minutes: i32,
 }
 
 /// The slot of a checkpoint.

@@ -3,7 +3,9 @@
 use std::future::Future;
 use std::pin::Pin;
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
+
+use spo2_tracker_domain::measurement::Measurement;
 
 use super::ingestion::{IngestResult, PreparedItem};
 
@@ -249,11 +251,110 @@ where
     }
 }
 
+/// One candidate of a checkpoint.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StoredCandidate {
+    pub device_id: String,
+    pub device_label: String,
+    pub reading_id: String,
+    pub revision: u32,
+    pub measurement: Measurement,
+    /// The moment the revision was recorded.
+    pub recorded_at: DateTime<Utc>,
+}
+
+/// A decision the operator made.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StoredDecision {
+    pub id: String,
+    pub checkpoint_record_id: String,
+    pub reviewer_id: String,
+    pub reviewer_label: String,
+    pub action: String,
+    pub candidate_reading_id: Option<String>,
+    pub measurement: Option<Measurement>,
+    pub reviewed_version: u64,
+    pub decided_at: DateTime<Utc>,
+}
+
+/// A checkpoint as the database holds it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StoredCheckpoint {
+    pub checkpoint_record_id: String,
+    pub subject_id: String,
+    pub tracking_date: NaiveDate,
+    pub checkpoint_id: String,
+    pub review_version: u64,
+    pub candidates: Vec<StoredCandidate>,
+    pub discarded: Vec<Measurement>,
+    pub decisions: Vec<StoredDecision>,
+}
+
+/// Keeps the checkpoints of the subject and the decisions of the operator.
+pub trait ReviewStore: Send + Sync {
+    /// Loads the checkpoints of the subject in a range of tracking dates.
+    fn list_checkpoints(
+        &self,
+        from: NaiveDate,
+        through: NaiveDate,
+    ) -> BoxFuture<Result<Vec<StoredCheckpoint>, StorageFailure>>;
+
+    /// Loads a checkpoint with its candidates and its decisions.
+    fn load_checkpoint(
+        &self,
+        checkpoint_record_id: String,
+    ) -> BoxFuture<Result<Option<StoredCheckpoint>, StorageFailure>>;
+
+    /// Writes a decision while the checkpoint still has the expected version.
+    ///
+    /// It reports whether the decision was written. A checkpoint that moved in the
+    /// meantime refuses the write, so the reviewer has to load it again.
+    fn save_decision(
+        &self,
+        decision: StoredDecision,
+        expected_version: u64,
+    ) -> BoxFuture<Result<bool, StorageFailure>>;
+}
+
+impl<T> ReviewStore for std::sync::Arc<T>
+where
+    T: ReviewStore + ?Sized,
+{
+    fn list_checkpoints(
+        &self,
+        from: NaiveDate,
+        through: NaiveDate,
+    ) -> BoxFuture<Result<Vec<StoredCheckpoint>, StorageFailure>> {
+        (**self).list_checkpoints(from, through)
+    }
+
+    fn load_checkpoint(
+        &self,
+        checkpoint_record_id: String,
+    ) -> BoxFuture<Result<Option<StoredCheckpoint>, StorageFailure>> {
+        (**self).load_checkpoint(checkpoint_record_id)
+    }
+
+    fn save_decision(
+        &self,
+        decision: StoredDecision,
+        expected_version: u64,
+    ) -> BoxFuture<Result<bool, StorageFailure>> {
+        (**self).save_decision(decision, expected_version)
+    }
+}
+
 /// Keeps the operator credential and its sessions.
 pub trait SessionStore: Send + Sync {
     fn load_operator(
         &self,
         username: String,
+    ) -> BoxFuture<Result<Option<StoredOperator>, StorageFailure>>;
+
+    /// Finds the operator of a session by its identity.
+    fn load_operator_by_id(
+        &self,
+        operator_id: String,
     ) -> BoxFuture<Result<Option<StoredOperator>, StorageFailure>>;
 
     fn save_operator(&self, operator: StoredOperator) -> BoxFuture<Result<(), StorageFailure>>;

@@ -81,6 +81,12 @@ A paired phone uploads its pending revisions with `POST /api/v1/reading-batches`
 
 The batch is written in one transaction, so it lands completely or not at all. A refused item does not hold back the rest of the batch, while a malformed batch is refused as a whole. The answer also carries the state of every checkpoint the batch touched, so a conflicting candidate shows up as `needs_review` right away.
 
+## Review
+
+The dashboard lists the checkpoints that wait for a decision with `GET /api/v1/admin/conflicts?from=&through=` and loads one checkpoint with `GET /api/v1/admin/checkpoints/{checkpoint_record_id}`. A checkpoint carries its candidates, its outcome and the decisions the operator already made.
+
+The operator decides with `POST /api/v1/admin/checkpoints/{checkpoint_record_id}/decisions`: keep one candidate, discard all of them, or enter a replacement. The request carries the `review_version` the dashboard loaded, and the backend only writes the decision while that version still holds. A decision that lost the race with another decision or with a new upload answers 409 `stale_review`, so the dashboard reloads the checkpoint before deciding again. The decisions are immutable and stay with the checkpoint, so the history of a review survives a restart.
+
 ## Database
 
 The service keeps its data in one SQLite file. The schema lives in `backend/migrations/` and SQLx applies it when the service starts, so a new database is complete before the first request is served. Every applied migration is recorded with its checksum in the `_sqlx_migrations` table.

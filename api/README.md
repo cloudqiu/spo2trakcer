@@ -41,13 +41,15 @@ The answer also carries the state of every checkpoint the batch touched. A check
 
 ## Review and trends
 
-Load the conflict list by inclusive tracking-date range, then fetch an individual checkpoint. The dashboard submits its `review_version` as `expected_review_version` with exactly one action. The backend checks the token and writes the decision in the same transaction. On HTTP 409, reload the current checkpoint before submitting a decision again.
+Load the conflict list by inclusive tracking-date range, then fetch an individual checkpoint. A checkpoint carries its candidates, the outcome they lead to, its review version and the decisions the operator already made. The review version is an opaque token: send it back exactly as it was returned.
+
+The dashboard submits that token as `expected_review_version` with exactly one action: keep one candidate, discard all of them, or enter a replacement. The backend writes the decision in the same transaction and only while the version still holds, so a decision that lost the race with another decision or with a new upload is refused. The answer is the updated checkpoint. On HTTP 409, reload the current checkpoint before submitting a decision again.
 
 Trends return every tracking date in the requested range for one checkpoint, including empty dates. Plot values only for an `accepted` outcome. Use the state of each gap to distinguish missing, needs review, and discarded. Label a manually entered replacement with `source: manual`.
 
 ## Request errors
 
-Non-success responses use `application/problem+json`. Match on `code` for behavior and use localized UI text on Android. `detail` is optional human-readable context.
+Non-success responses use `application/problem+json`. Every error body carries `type`, `title`, `status` and `code`. Match on `code` for behavior and use localized UI text on Android. `detail` is optional human-readable context.
 
 | HTTP | Code | Handling |
 | --- | --- | --- |

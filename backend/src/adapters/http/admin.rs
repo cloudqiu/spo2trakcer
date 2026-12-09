@@ -5,18 +5,25 @@
 //! the operator. A path that has no route yet answers like a refused session, so an
 //! unauthenticated client cannot learn which operator routes exist.
 
-use axum::extract::{Path, State};
+use axum::extract::rejection::{JsonRejection, QueryRejection};
+use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, post};
+use axum::routing::{delete, get, post};
 use axum::{Json, Router};
-use chrono::SecondsFormat;
+use chrono::{NaiveDate, SecondsFormat};
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
-use crate::adapters::http::{pairing_failure, problem, ApiState};
+use crate::adapters::http::{pairing_failure, problem, ApiState, MeasurementBody};
 use crate::application::auth;
 use crate::application::pairing::Pairing;
 use crate::application::ports::StoredSession;
+use crate::application::review::{
+    parse_version_token, CheckpointView, Review, ReviewError, Reviewer, SelectionRequest,
+    SelectionView,
+};
+use spo2_tracker_domain::reconciliation::AcceptedSource;
 
 /// The name of the cookie that carries the session.
 pub const SESSION_COOKIE: &str = "tracker_session";
@@ -28,6 +35,8 @@ pub const CSRF_HEADER: &str = "x-csrf-token";
 #[derive(Clone, Debug)]
 pub struct AdminSession {
     pub id: String,
+    /// The operator the session belongs to.
+    pub operator_id: String,
     pub csrf_token_hash: String,
     pub expires_at: chrono::DateTime<chrono::Utc>,
 }
@@ -39,6 +48,12 @@ pub fn router(state: ApiState) -> Router {
         .route("/session", delete(sign_out))
         .route("/pairing-codes", post(issue_pairing_code))
         .route("/devices/{device_id}", delete(revoke_device))
+        .route("/conflicts", get(list_conflicts))
+        .route("/checkpoints/{checkpoint_record_id}", get(load_checkpoint))
+        .route(
+            "/checkpoints/{checkpoint_record_id}/decisions",
+            post(review_checkpoint),
+        )
         .fallback(unknown_path)
         .with_state(state)
 }
@@ -223,6 +238,415 @@ async fn revoke_device(
     }
 }
 
+/// The range of tracking dates the dashboard asks about.
+#[derive(Deserialize)]
+pub struct RangeQuery {
+    pub from: NaiveDate,
+    pub through: NaiveDate,
+}
+
+/// The list of the checkpoints that wait for a decision.
+#[derive(Serialize)]
+pub struct ConflictListBody {
+    pub conflicts: Vec<ConflictSummaryBody>,
+}
+
+/// One checkpoint that waits for a decision.
+#[derive(Serialize)]
+pub struct ConflictSummaryBody {
+    pub checkpoint_record_id: Uuid,
+    pub tracking_date: NaiveDate,
+    pub checkpoint_id: &'static str,
+    pub candidate_count: usize,
+}
+
+/// The state of a checkpoint.
+#[derive(Serialize)]
+pub struct CheckpointViewBody {
+    pub checkpoint_record_id: Uuid,
+    pub tracking_date: NaiveDate,
+    pub checkpoint_id: &'static str,
+    pub review_version: String,
+    pub candidates: Vec<CandidateBody>,
+    pub outcome: OutcomeBody,
+    pub decisions: Vec<DecisionBody>,
+}
+
+/// One candidate of a checkpoint.
+#[derive(Serialize)]
+pub struct CandidateBody {
+    pub candidate_id: Uuid,
+    pub device_id: Uuid,
+    pub device_label: String,
+    pub reading_id: Uuid,
+    pub revision: u32,
+    pub measurement: MeasurementBody,
+}
+
+/// The outcome of a checkpoint.
+#[derive(Serialize)]
+pub struct OutcomeBody {
+    pub status: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub measurement: Option<MeasurementBody>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<&'static str>,
+}
+
+/// One decision of the operator.
+#[derive(Serialize)]
+pub struct DecisionBody {
+    pub decision_id: Uuid,
+    pub decided_at: String,
+    pub reviewer_label: String,
+    pub reviewed_version: String,
+    pub selection: SelectionBody,
+}
+
+/// The choice of a decision.
+#[derive(Serialize)]
+pub struct SelectionBody {
+    pub action: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub candidate_id: Option<Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub measurement: Option<MeasurementBody>,
+}
+
+/// The body of a review request.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReviewRequestBody {
+    pub expected_review_version: String,
+    pub selection: SelectionRequestBody,
+}
+
+/// The choice the reviewer makes.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SelectionRequestBody {
+    pub action: String,
+    #[serde(default)]
+    pub candidate_id: Option<Uuid>,
+    #[serde(default)]
+    pub measurement: Option<MeasurementBody>,
+}
+
+/// Lists the checkpoints that wait for a decision.
+async fn list_conflicts(
+    State(state): State<ApiState>,
+    headers: HeaderMap,
+    method: Method,
+    query: Result<Query<RangeQuery>, QueryRejection>,
+) -> Response {
+    if let Err(refusal) = require_session(&state, &headers, &method).await {
+        return refusal;
+    }
+
+    let range = match query {
+        Ok(Query(range)) => range,
+        Err(rejection) => {
+            return problem(
+                StatusCode::BAD_REQUEST,
+                "invalid_request",
+                Some(rejection.body_text()),
+            )
+        }
+    };
+
+    let review = Review::new(state.review.clone());
+    let conflicts = match review.list_conflicts(range.from, range.through).await {
+        Ok(conflicts) => conflicts,
+        Err(failure) => return review_failure(failure),
+    };
+
+    let body = Json(ConflictListBody {
+        conflicts: conflicts
+            .into_iter()
+            .map(|conflict| ConflictSummaryBody {
+                checkpoint_record_id: conflict.checkpoint_record_id,
+                tracking_date: conflict.tracking_date,
+                checkpoint_id: conflict.checkpoint_id.code(),
+                candidate_count: conflict.candidate_count,
+            })
+            .collect(),
+    });
+    let mut response = body.into_response();
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
+    response
+}
+
+/// Loads the state of a checkpoint.
+async fn load_checkpoint(
+    State(state): State<ApiState>,
+    Path(checkpoint_record_id): Path<String>,
+    headers: HeaderMap,
+    method: Method,
+) -> Response {
+    if let Err(refusal) = require_session(&state, &headers, &method).await {
+        return refusal;
+    }
+
+    let record_id = match Uuid::parse_str(&checkpoint_record_id) {
+        Ok(record_id) => record_id,
+        Err(_) => {
+            return problem(
+                StatusCode::NOT_FOUND,
+                "not_found",
+                Some("the checkpoint is unknown".to_string()),
+            )
+        }
+    };
+
+    let review = Review::new(state.review.clone());
+    match review.load_checkpoint(record_id).await {
+        Ok(view) => {
+            let mut response = Json(checkpoint_body(&view)).into_response();
+            response
+                .headers_mut()
+                .insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
+            response
+        }
+        Err(failure) => review_failure(failure),
+    }
+}
+
+/// Records the decision of the operator.
+///
+/// The decision names the version the reviewer loaded, so a decision that lost the race
+/// with another decision or with a new upload is refused instead of overwriting it.
+async fn review_checkpoint(
+    State(state): State<ApiState>,
+    Path(checkpoint_record_id): Path<String>,
+    headers: HeaderMap,
+    method: Method,
+    body: Result<Json<ReviewRequestBody>, JsonRejection>,
+) -> Response {
+    let session = match require_session(&state, &headers, &method).await {
+        Ok(session) => session,
+        Err(refusal) => return refusal,
+    };
+
+    let request = match body {
+        Ok(Json(request)) => request,
+        Err(rejection) => {
+            return problem(
+                StatusCode::BAD_REQUEST,
+                "invalid_request",
+                Some(rejection.body_text()),
+            )
+        }
+    };
+
+    let record_id = match Uuid::parse_str(&checkpoint_record_id) {
+        Ok(record_id) => record_id,
+        Err(_) => {
+            return problem(
+                StatusCode::NOT_FOUND,
+                "not_found",
+                Some("the checkpoint is unknown".to_string()),
+            )
+        }
+    };
+
+    let expected_version = match parse_version_token(&request.expected_review_version) {
+        Some(version) => version,
+        None => {
+            return problem(
+                StatusCode::BAD_REQUEST,
+                "invalid_request",
+                Some("the review version is unknown".to_string()),
+            )
+        }
+    };
+
+    let selection = match selection_of(request.selection) {
+        Ok(selection) => selection,
+        Err(detail) => return problem(StatusCode::BAD_REQUEST, "invalid_request", Some(detail)),
+    };
+
+    let operator = match state
+        .sessions
+        .load_operator_by_id(session.operator_id.clone())
+        .await
+    {
+        Ok(Some(operator)) => operator,
+        Ok(None) => {
+            return problem(
+                StatusCode::UNAUTHORIZED,
+                "unauthorized",
+                Some("the operator is unknown".to_string()),
+            )
+        }
+        Err(failure) => {
+            return problem(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "temporarily_unavailable",
+                Some(failure.reason),
+            )
+        }
+    };
+
+    let review = Review::new(state.review.clone());
+    let reviewer = Reviewer {
+        id: operator.id,
+        label: operator.username,
+    };
+
+    match review
+        .decide(
+            record_id,
+            expected_version,
+            selection,
+            reviewer,
+            state.clock.now(),
+        )
+        .await
+    {
+        Ok(view) => {
+            let mut response = (StatusCode::CREATED, Json(checkpoint_body(&view))).into_response();
+            response
+                .headers_mut()
+                .insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
+            response
+        }
+        Err(failure) => review_failure(failure),
+    }
+}
+
+/// The choice the reviewer makes, checked against the contract.
+fn selection_of(request: SelectionRequestBody) -> Result<SelectionRequest, String> {
+    match request.action.as_str() {
+        "keep_candidate" => {
+            let Some(candidate_id) = request.candidate_id else {
+                return Err("the kept candidate is missing".to_string());
+            };
+            if request.measurement.is_some() {
+                return Err("a kept candidate carries no measurement".to_string());
+            }
+            Ok(SelectionRequest::KeepCandidate { candidate_id })
+        }
+        "discard_all" => {
+            if request.candidate_id.is_some() || request.measurement.is_some() {
+                return Err("a discard carries no candidate".to_string());
+            }
+            Ok(SelectionRequest::DiscardAll)
+        }
+        "enter_replacement" => {
+            let Some(measurement) = request.measurement else {
+                return Err("the replacement measurement is missing".to_string());
+            };
+            if request.candidate_id.is_some() {
+                return Err("a replacement carries no candidate".to_string());
+            }
+            Ok(SelectionRequest::EnterReplacement {
+                measurement: (&measurement).into(),
+            })
+        }
+        action => Err(format!("the action is unknown: {action}")),
+    }
+}
+
+/// The state of a checkpoint, in the vocabulary of the contract.
+fn checkpoint_body(view: &CheckpointView) -> CheckpointViewBody {
+    CheckpointViewBody {
+        checkpoint_record_id: view.checkpoint_record_id,
+        tracking_date: view.tracking_date,
+        checkpoint_id: view.checkpoint_id.code(),
+        review_version: view.review_version.clone(),
+        candidates: view
+            .candidates
+            .iter()
+            .map(|candidate| CandidateBody {
+                candidate_id: candidate.candidate_id,
+                device_id: candidate.device_id,
+                device_label: candidate.device_label.clone(),
+                reading_id: candidate.reading_id,
+                revision: candidate.revision,
+                measurement: (&candidate.measurement).into(),
+            })
+            .collect(),
+        outcome: OutcomeBody {
+            status: view.outcome.status.as_str(),
+            measurement: view.outcome.measurement.as_ref().map(MeasurementBody::from),
+            source: view.outcome.source.map(source_of),
+        },
+        decisions: view
+            .decisions
+            .iter()
+            .map(|decision| DecisionBody {
+                decision_id: decision.decision_id,
+                decided_at: decision
+                    .decided_at
+                    .to_rfc3339_opts(SecondsFormat::Millis, true),
+                reviewer_label: decision.reviewer_label.clone(),
+                reviewed_version: decision.reviewed_version.clone(),
+                selection: selection_body(&decision.selection),
+            })
+            .collect(),
+    }
+}
+
+/// The choice of a decision, in the vocabulary of the contract.
+fn selection_body(selection: &SelectionView) -> SelectionBody {
+    match selection {
+        SelectionView::KeepCandidate { candidate_id } => SelectionBody {
+            action: "keep_candidate",
+            candidate_id: Some(*candidate_id),
+            measurement: None,
+        },
+        SelectionView::DiscardAll => SelectionBody {
+            action: "discard_all",
+            candidate_id: None,
+            measurement: None,
+        },
+        SelectionView::EnterReplacement { measurement } => SelectionBody {
+            action: "enter_replacement",
+            candidate_id: None,
+            measurement: Some(measurement.into()),
+        },
+    }
+}
+
+/// The source of an accepted reading.
+fn source_of(source: AcceptedSource) -> &'static str {
+    match source {
+        AcceptedSource::Device => "device",
+        AcceptedSource::Manual => "manual",
+    }
+}
+
+/// Answers for a failure of the review use cases.
+fn review_failure(failure: ReviewError) -> Response {
+    match failure {
+        ReviewError::InvalidRequest(detail) => {
+            problem(StatusCode::BAD_REQUEST, "invalid_request", Some(detail))
+        }
+        ReviewError::NotFound => problem(
+            StatusCode::NOT_FOUND,
+            "not_found",
+            Some("the checkpoint is unknown".to_string()),
+        ),
+        ReviewError::Stale => problem(
+            StatusCode::CONFLICT,
+            "stale_review",
+            Some("Reload the checkpoint before submitting your decision.".to_string()),
+        ),
+        ReviewError::NotInReview => problem(
+            StatusCode::CONFLICT,
+            "checkpoint_not_in_review",
+            Some("The checkpoint is not awaiting review.".to_string()),
+        ),
+        ReviewError::Storage(failure) => problem(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "temporarily_unavailable",
+            Some(failure.reason),
+        ),
+    }
+}
+
 /// Answers for an operator path that has no route.
 ///
 /// The path stays hidden from a client without a session, so the dashboard cannot be
@@ -308,6 +732,7 @@ pub async fn require_session(
 
     Ok(AdminSession {
         id: session.id,
+        operator_id: session.operator_id,
         csrf_token_hash: session.csrf_token_hash,
         expires_at: session.expires_at,
     })
