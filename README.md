@@ -84,6 +84,8 @@ Copy-Item .env.example .env
 
 The script finds the address of the local network and writes it as `SPO2_ADVERTISED_HOST`. It looks at the adapters of real hardware only, so the virtual adapters of Docker, Hyper-V, VMware and VirtualBox and the tunnel of a proxy are left out. An address that is already in the `.env` file is a manual override and stays as it is; `.\scripts\lan-address.ps1 -Force` replaces it with the detected one. `scripts/lan-address.sh` does the same on Linux and macOS.
 
+The address is not optional: the listener binds every address of the container, and the phones need an address they can reach. Without it the service refuses to start and says so.
+
 Set the password of the operator in the `.env` file before the first start. It needs at least twelve characters, and without it the dashboard stays closed:
 
 ```
@@ -124,10 +126,16 @@ The port of the service has to be open for the phones on the network. On Windows
 
 ```powershell
 New-NetFirewallRule -DisplayName 'SpO₂ tracker backend' -Direction Inbound -Action Allow -Protocol TCP -LocalPort 8443 -Profile Any
+New-NetFirewallHyperVRule -DisplayName 'SpO₂ tracker backend' -VMCreatorId '{40E0AC32-46A5-438A-A0B2-2B479E8F2E90}' -Direction Inbound -Action Allow -Protocol TCP -LocalPorts 8443
+```
+
+The first command opens the port in the firewall of the system and the second one in the firewall of the virtual machine of the Windows Subsystem for Linux, which holds the published port. When the second command is refused, the whole virtual machine can be opened instead, which is wider than the port alone:
+
+```powershell
 Set-NetFirewallHyperVVMSetting -Name '{40E0AC32-46A5-438A-A0B2-2B479E8F2E90}' -DefaultInboundAction Allow
 ```
 
-The second command opens the virtual machine of the Windows Subsystem for Linux, which holds the published port. On a Linux host the port is opened with `sudo ufw allow 8443/tcp`.
+On a Linux host the port is opened with `sudo ufw allow 8443/tcp`.
 
 ## Reading upload
 

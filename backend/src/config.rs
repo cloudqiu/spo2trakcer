@@ -37,8 +37,10 @@ impl ServerConfig {
             .parse()
             .map_err(|_| ConfigError::InvalidBindAddress(bind_address.clone()))?;
         let advertised_host = match lookup("SPO2_ADVERTISED_HOST") {
-            Some(host) => host,
-            None => {
+            // An empty host is no host, so the service refuses to start rather
+            // than telling the phones an address that does not exist.
+            Some(host) if !host.trim().is_empty() => host.trim().to_string(),
+            Some(_) | None => {
                 let host = default_advertised_host(&bind_address);
                 if is_unspecified(&host) {
                     return Err(ConfigError::MissingAdvertisedHost);
@@ -259,6 +261,17 @@ mod tests {
             config.advertised_endpoint(),
             "https://192.168.1.42:8443/api/v1"
         );
+    }
+
+    #[test]
+    fn refuses_an_empty_advertised_host() {
+        let error = ServerConfig::from_lookup(|key| match key {
+            "SPO2_BIND_ADDRESS" => Some("0.0.0.0:8443".to_string()),
+            "SPO2_ADVERTISED_HOST" => Some("  ".to_string()),
+            _ => None,
+        })
+        .expect_err("an empty host is no host");
+        assert_eq!(error, ConfigError::MissingAdvertisedHost);
     }
 
     #[test]

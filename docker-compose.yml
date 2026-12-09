@@ -19,7 +19,7 @@ services:
 
     environment:
       SPO2_BIND_ADDRESS: "0.0.0.0:${SPO2_PORT:-8443}"
-      SPO2_ADVERTISED_HOST: "${SPO2_ADVERTISED_HOST:?the LAN address is missing - run scripts/lan-address.ps1 or set SPO2_ADVERTISED_HOST in .env}"
+      SPO2_ADVERTISED_HOST: "${SPO2_ADVERTISED_HOST:-}"
       SPO2_PORT: "${SPO2_PORT:-8443}"
       SPO2_DATABASE_PATH: "/data/spo2-tracker.sqlite3"
       SPO2_LOG_FILTER: "${SPO2_LOG_FILTER:-info}"

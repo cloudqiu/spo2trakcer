@@ -23,7 +23,15 @@ type Failure = Box<dyn std::error::Error + Send + Sync>;
 
 #[tokio::main]
 async fn main() -> Result<(), Failure> {
-    let config = ServerConfig::from_env()?;
+    // The reason of a refused configuration is written as it is, so the operator
+    // knows what to change.
+    let config = match ServerConfig::from_env() {
+        Ok(config) => config,
+        Err(failure) => {
+            eprintln!("the configuration was refused: {failure}");
+            std::process::exit(2);
+        }
+    };
     telemetry::init(config.log_filter())?;
 
     let store = Store::open(config.database_path()).await?;
