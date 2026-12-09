@@ -9,7 +9,7 @@ Readings are saved on the phone first. When the backend runs on the LAN, the car
 | Path | Purpose |
 | --- | --- |
 | `android/` | Kotlin and Jetpack Compose app with Room over SQLite for reading storage. |
-| `backend/` | Rust service with Axum, SQLite migrations, and the review dashboard |
+| `backend/` | Rust service with Axum, SQLite migrations, and the Askama pages of the review dashboard |
 | `api/` | [Versioned REST contract and fixtures](api/README.md) shared by Android and Rust |
 | `docs/` | Project documentation, starting with the [v1 domain contract](docs/domain.md) |
 
@@ -86,6 +86,31 @@ The batch is written in one transaction, so it lands completely or not at all. A
 The dashboard lists the checkpoints that wait for a decision with `GET /api/v1/admin/conflicts?from=&through=` and loads one checkpoint with `GET /api/v1/admin/checkpoints/{checkpoint_record_id}`. A checkpoint carries its candidates, its outcome and the decisions the operator already made.
 
 The operator decides with `POST /api/v1/admin/checkpoints/{checkpoint_record_id}/decisions`: keep one candidate, discard all of them, or enter a replacement. The request carries the `review_version` the dashboard loaded, and the backend only writes the decision while that version still holds. A decision that lost the race with another decision or with a new upload answers 409 `stale_review`, so the dashboard reloads the checkpoint before deciding again. The decisions are immutable and stay with the checkpoint, so the history of a review survives a restart.
+
+## Dashboard
+
+The dashboard is the operator's side of the review. It is a set of pages that the backend renders on the server, so it works without a script and every action is a form the keyboard can reach. The pages live at `/dashboard`, outside the versioned JSON API, because the contract describes the service a program talks to and the dashboard is the human side of the same use cases.
+
+| Path | Page |
+| --- | --- |
+| `GET /dashboard/review` | The checkpoints that wait for a decision, with a range of tracking dates. |
+| `GET /dashboard/review/{checkpoint_record_id}` | One checkpoint with its candidates, its decisions and its three actions. |
+| `GET /dashboard/review/{checkpoint_record_id}/discard` | The confirmation of a discard, before anything is written. |
+| `POST /dashboard/sign-in` | The sign-in form. |
+
+The candidate table puts the readings side by side: the source of each reading, its saturation and heart rate, the moment it was measured in the time zone it was entered with, the moment the backend received it and the revision number. A reading that arrived after the last decision is marked, so the reviewer sees why the checkpoint asked again.
+
+The operator resolves a checkpoint with one of three actions: keep one of the readings, enter a replacement, or discard all of them. Discarding asks first, and the confirmation names the checkpoint, its day and the values it discards. The readings stay in the history of the checkpoint and in the database; the checkpoint itself becomes a gap.
+
+Every decision names the review version the page was loaded with. A decision against a page that went out of date is refused with a page that explains it and shows the readings again, so the operator decides again on the current state. The history of a checkpoint shows the decisions with their reviewer, their moment and the values they acted on.
+
+The pages are keyboard-first: the first key press reaches a link that skips to the content, the actions are real buttons, the fields have labels, the focus is visible and nothing needs a pointer.
+
+The session cookie and a form token protect the pages. The token of a form is derived from the session token, so the server can render it into the page while the database keeps only hashes of the credentials. The versioned API keeps its own write token in the `X-CSRF-Token` header, and both are checked against the session they belong to.
+
+```powershell
+cargo test --test dashboard_api
+```
 
 ## Database
 

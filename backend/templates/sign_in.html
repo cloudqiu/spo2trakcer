@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+
+{% block content %}
+{% if !feedback.is_empty() %}
+<p class="feedback" role="alert">{{ feedback }}</p>
+{% endif %}
+<form method="post" action="/dashboard/sign-in" class="stacked-form">
+  <p>
+    <label for="username">Operator name</label>
+    <input type="text" id="username" name="username" value="{{ username }}" autocomplete="username" required autofocus />
+  </p>
+  <p>
+    <label for="password">Password</label>
+    <input type="password" id="password" name="password" autocomplete="current-password" required />
+  </p>
+  <button type="submit">Sign in</button>
+</form>
+{% endblock %}

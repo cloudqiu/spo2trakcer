@@ -79,6 +79,10 @@ pub struct CandidateView {
     pub reading_id: Uuid,
     pub revision: u32,
     pub measurement: Measurement,
+    /// The moment the revision was received.
+    pub recorded_at: DateTime<Utc>,
+    /// Whether the revision arrived after the last decision.
+    pub arrived_later: bool,
 }
 
 /// The outcome of a checkpoint.
@@ -117,6 +121,8 @@ pub struct CheckpointView {
     pub candidates: Vec<CandidateView>,
     pub outcome: OutcomeView,
     pub decisions: Vec<DecisionView>,
+    /// The readings that were discarded; they stay visible in the history.
+    pub discarded: Vec<Measurement>,
 }
 
 /// The choice the reviewer makes.
@@ -384,21 +390,22 @@ fn review_failure(error: DomainReviewError) -> ReviewError {
 /// The state of a checkpoint for the dashboard.
 fn checkpoint_view(stored: StoredCheckpoint) -> Result<CheckpointView, ReviewError> {
     let checkpoint = domain_checkpoint(&stored).map_err(ReviewError::Storage)?;
+    let later = checkpoints::later_candidates(&stored).map_err(ReviewError::Storage)?;
 
     let candidates: Vec<CandidateView> = stored
         .candidates
         .iter()
         .map(|candidate| {
+            let reading_id = parse_uuid(&candidate.reading_id)?;
             Ok(CandidateView {
-                candidate_id: candidate_id(
-                    &parse_uuid(&candidate.device_id)?,
-                    &parse_uuid(&candidate.reading_id)?,
-                ),
+                candidate_id: candidate_id(&parse_uuid(&candidate.device_id)?, &reading_id),
                 device_id: parse_uuid(&candidate.device_id)?,
                 device_label: candidate.device_label.clone(),
-                reading_id: parse_uuid(&candidate.reading_id)?,
+                reading_id,
                 revision: candidate.revision,
                 measurement: candidate.measurement,
+                recorded_at: candidate.recorded_at,
+                arrived_later: later.iter().any(|later| later.reading_id() == reading_id),
             })
         })
         .collect::<Result<Vec<CandidateView>, ReviewError>>()?;
@@ -427,6 +434,7 @@ fn checkpoint_view(stored: StoredCheckpoint) -> Result<CheckpointView, ReviewErr
         candidates,
         outcome,
         decisions,
+        discarded: stored.discarded.clone(),
     })
 }
 

@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use axum_server::tls_rustls::RustlsConfig;
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
-use spo2_tracker_backend::adapters::http::{api_router, router, ApiState};
+use spo2_tracker_backend::adapters::http::{api_router, dashboard, router, ApiState};
 use spo2_tracker_backend::adapters::persistence::devices::SqliteDeviceStore;
 use spo2_tracker_backend::adapters::persistence::identity::SqliteIdentityStore;
 use spo2_tracker_backend::adapters::persistence::ingestion::SqliteIngestionStore;
@@ -58,7 +58,9 @@ async fn main() -> Result<(), Failure> {
     };
 
     let probe = SqliteReadinessProbe::new(store.pool().clone());
-    let app = router(probe).nest("/api/v1", api_router(api_state));
+    let app = router(probe)
+        .nest("/api/v1", api_router(api_state.clone()))
+        .nest("/dashboard", dashboard::router(api_state));
 
     let rustls = tls::rustls_config(&certificate.certificate_pem, &identity.private_key_pem)?;
     let address = config.bind_address();

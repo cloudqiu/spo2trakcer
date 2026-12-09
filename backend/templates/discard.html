@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+
+{% block content %}
+{% if !feedback.is_empty() %}
+<p class="feedback" role="alert">{{ feedback }}</p>
+{% endif %}
+<h2 tabindex="-1" autofocus>Discard the {{ candidate_count }} reading(s) of {{ checkpoint_label }} on {{ tracking_date }}?</h2>
+<p>
+  The checkpoint <strong>{{ checkpoint_id }}</strong> of {{ tracking_date }} received {{ candidate_count }} reading(s):
+</p>
+<ul class="values">
+  {% for candidate in candidates %}
+  <li>
+    {{ candidate.source_label }}: {{ candidate.spo2 }}, {{ candidate.heart_rate }} at {{ candidate.measured_at }}
+  </li>
+  {% endfor %}
+</ul>
+<p>
+  The readings stay in the history of the checkpoint. The checkpoint itself becomes a gap and counts as a missing reading.
+</p>
+<form method="post" action="/dashboard/review/{{ record_id }}/discard">
+  <input type="hidden" name="csrf_token" value="{{ form_token }}" />
+  <input type="hidden" name="expected_review_version" value="{{ review_version }}" />
+  <button type="submit" class="danger">Discard the {{ candidate_count }} reading(s)</button>
+</form>
+<p><a href="/dashboard/review/{{ record_id }}">Go back to the review without discarding</a></p>
+{% endblock %}

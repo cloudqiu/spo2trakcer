@@ -1,0 +1,171 @@
+{% extends "base.html" %}
+
+{% block content %}
+{% if !result.is_empty() %}
+<p class="result" role="status">{{ result }}</p>
+{% endif %}
+{% if !feedback.is_empty() %}
+<p class="feedback" role="alert">{{ feedback }}</p>
+{% endif %}
+
+<section aria-labelledby="checkpoint-heading">
+  <h2 id="checkpoint-heading">{{ checkpoint_label }} on {{ tracking_date }}</h2>
+  <dl class="facts">
+    <div>
+      <dt>Tracking date</dt>
+      <dd>{{ tracking_date }}</dd>
+    </div>
+    <div>
+      <dt>Checkpoint</dt>
+      <dd>{{ checkpoint_label }} ({{ checkpoint_id }})</dd>
+    </div>
+    <div>
+      <dt>State</dt>
+      <dd>{{ status_label }}</dd>
+    </div>
+    <div>
+      <dt>Review version</dt>
+      <dd>{{ review_version }}</dd>
+    </div>
+    {% if !source_label.is_empty() %}
+    <div>
+      <dt>Source</dt>
+      <dd>{{ source_label }}</dd>
+    </div>
+    {% endif %}
+  </dl>
+  {% if has_accepted %}
+  <p class="accepted">
+    The accepted reading is {{ accepted_spo2 }} and {{ accepted_heart_rate }} at {{ accepted_measured_at }}.
+  </p>
+  {% endif %}
+</section>
+
+<section aria-labelledby="readings-heading">
+  <h2 id="readings-heading">The readings that arrived</h2>
+  {% if candidates.is_empty() %}
+  <p class="empty">No reading arrived for this checkpoint.</p>
+  {% else %}
+  <table class="listing">
+    <caption>The readings of this checkpoint, side by side</caption>
+    <thead>
+      <tr>
+        <th scope="col">Source</th>
+        <th scope="col">SpO₂</th>
+        <th scope="col">Heart rate</th>
+        <th scope="col">Measured at</th>
+        <th scope="col">Received at</th>
+        <th scope="col">Revision</th>
+        <th scope="col">Decision</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for candidate in candidates %}
+      <tr>
+        <td>
+          {{ candidate.source_label }}
+          {% if candidate.arrived_later %}
+          <span class="note">arrived after the last decision</span>
+          {% endif %}
+        </td>
+        <td>{{ candidate.spo2 }}</td>
+        <td>{{ candidate.heart_rate }}</td>
+        <td>{{ candidate.measured_at }}</td>
+        <td>{{ candidate.recorded_at }}</td>
+        <td>{{ candidate.revision }}</td>
+        <td>
+          {% if candidate.kept %}
+          kept
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+</section>
+
+{% if needs_review %}
+<section aria-labelledby="actions-heading">
+  <h2 id="actions-heading">Decide</h2>
+
+  <h3>Keep one of the readings</h3>
+  {% for candidate in candidates %}
+  <form method="post" action="/dashboard/review/{{ record_id }}/decide" class="inline-form">
+    <input type="hidden" name="csrf_token" value="{{ form_token }}" />
+    <input type="hidden" name="expected_review_version" value="{{ review_version }}" />
+    <input type="hidden" name="action" value="keep_candidate" />
+    <input type="hidden" name="candidate_id" value="{{ candidate.candidate_id }}" />
+    <button type="submit">Keep the reading of {{ candidate.source_label }}</button>
+  </form>
+  {% endfor %}
+
+  <h3>Enter a replacement</h3>
+  <form method="post" action="/dashboard/review/{{ record_id }}/decide" class="stacked-form">
+    <input type="hidden" name="csrf_token" value="{{ form_token }}" />
+    <input type="hidden" name="expected_review_version" value="{{ review_version }}" />
+    <input type="hidden" name="action" value="enter_replacement" />
+    <p>
+      <label for="spo2_percent">SpO₂ in percent</label>
+      <input type="number" id="spo2_percent" name="spo2_percent" min="50" max="100" step="0.1" required />
+    </p>
+    <p>
+      <label for="heart_rate_bpm">Heart rate in beats per minute</label>
+      <input type="number" id="heart_rate_bpm" name="heart_rate_bpm" min="1" max="250" step="1" required />
+    </p>
+    <p>
+      <label for="measured_at">Measured at, in the time zone below</label>
+      <input type="datetime-local" id="measured_at" name="measured_at" value="{{ default_local }}" required />
+    </p>
+    <p>
+      <label for="entered_time_zone">Time zone of the measurement</label>
+      <input type="text" id="entered_time_zone" name="entered_time_zone" value="{{ zone }}" required />
+    </p>
+    <button type="submit">Enter the replacement</button>
+  </form>
+
+  <h3>Discard the readings</h3>
+  <p>The readings stay visible in the history and the checkpoint becomes a gap.</p>
+  <p><a class="button-link" href="/dashboard/review/{{ record_id }}/discard">Look at the discard before doing it</a></p>
+</section>
+{% endif %}
+
+<section aria-labelledby="history-heading">
+  <h2 id="history-heading">History</h2>
+  {% if decisions.is_empty() %}
+  <p class="empty">No decision was made yet.</p>
+  {% else %}
+  <ol class="decisions">
+    {% for decision in decisions %}
+    <li>
+      <p class="decision-meta">{{ decision.decided_at }} · {{ decision.reviewer_label }} · {{ decision.action_label }} ({{ decision.reviewed_version }})</p>
+      <p>{{ decision.details }}</p>
+    </li>
+    {% endfor %}
+  </ol>
+  {% endif %}
+
+  {% if !discarded.is_empty() %}
+  <h3>The discarded readings</h3>
+  <table class="listing">
+    <caption>The readings that were discarded; they stay visible in the history</caption>
+    <thead>
+      <tr>
+        <th scope="col">SpO₂</th>
+        <th scope="col">Heart rate</th>
+        <th scope="col">Measured at</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for reading in discarded %}
+      <tr>
+        <td>{{ reading.spo2 }}</td>
+        <td>{{ reading.heart_rate }}</td>
+        <td>{{ reading.measured_at }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+</section>
+{% endblock %}

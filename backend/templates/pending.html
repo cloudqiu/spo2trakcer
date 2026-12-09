@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+
+{% block content %}
+{% if !feedback.is_empty() %}
+<p class="feedback" role="alert">{{ feedback }}</p>
+{% endif %}
+<form class="range-form" method="get" action="/dashboard/review">
+  <span class="field">
+    <label for="from">From</label>
+    <input type="date" id="from" name="from" value="{{ from }}" />
+  </span>
+  <span class="field">
+    <label for="through">Through</label>
+    <input type="date" id="through" name="through" value="{{ through }}" />
+  </span>
+  <button type="submit">Show the range</button>
+</form>
+
+{% if conflicts.is_empty() %}
+<p class="empty">No checkpoint waits for a decision between {{ from }} and {{ through }}.</p>
+{% else %}
+<table class="listing">
+  <caption>{{ count }} checkpoint(s) wait for a decision</caption>
+  <thead>
+    <tr>
+      <th scope="col">Tracking date</th>
+      <th scope="col">Checkpoint</th>
+      <th scope="col">Readings</th>
+      <th scope="col">Review</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for conflict in conflicts %}
+    <tr>
+      <td>{{ conflict.tracking_date }}</td>
+      <td>{{ conflict.checkpoint_label }}</td>
+      <td>{{ conflict.candidate_count }}</td>
+      <td><a href="/dashboard/review/{{ conflict.record_id }}">Open the review</a></td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+{% endblock %}

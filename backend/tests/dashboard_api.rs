@@ -1,0 +1,763 @@
+//! The pages of the operator dashboard.
+//!
+//! The tests drive the dashboard the way an operator does: they sign in with the form,
+//! walk to the checkpoint that waits for a decision and resolve it with one of the
+//! three actions.
+
+use std::sync::Arc;
+
+use axum::body::{to_bytes, Body};
+use axum::http::{header, Request, StatusCode};
+use axum::Router;
+use sqlx::SqlitePool;
+use tower::ServiceExt;
+
+use spo2_tracker_backend::adapters::http::{api_router, dashboard, ApiState};
+use spo2_tracker_backend::adapters::persistence::devices::SqliteDeviceStore;
+use spo2_tracker_backend::adapters::persistence::identity::SqliteIdentityStore;
+use spo2_tracker_backend::adapters::persistence::ingestion::SqliteIngestionStore;
+use spo2_tracker_backend::adapters::persistence::review::SqliteReviewStore;
+use spo2_tracker_backend::adapters::persistence::sessions::SqliteSessionStore;
+use spo2_tracker_backend::adapters::persistence::Store;
+use spo2_tracker_backend::application::auth;
+use spo2_tracker_backend::application::ports::{
+    Clock, DeviceStore, IdentityStore, SessionStore, StoredIdentity, StoredOperator, StoredSubject,
+    SystemClock,
+};
+
+const PASSWORD: &str = "correct horse battery";
+const USERNAME: &str = "operator";
+const FINGERPRINT: &str = "RBNvo1WzZ4oRRq0W9-hknpT7T8If536DEMBg9hyq_4o";
+const FIRST_READING: &str = "30000000-0000-4000-8000-000000000001";
+const SECOND_READING: &str = "30000000-0000-4000-8000-000000000002";
+const TRACKING_DATE: &str = "2026-12-06";
+
+/// The service with the dashboard and the versioned API.
+async fn harness() -> (Router, SqlitePool) {
+    let store = Store::open_in_memory().await.expect("the migrations apply");
+    let pool = store.pool().clone();
+    let app = app_with(store).await;
+    (app, pool)
+}
+
+/// The service on the given store.
+async fn app_with(store: Store) -> Router {
+    let sessions = SqliteSessionStore::new(store.pool().clone());
+    let identities = SqliteIdentityStore::new(store.pool().clone());
+    let devices = SqliteDeviceStore::new(store.pool().clone());
+    let now = SystemClock.now();
+
+    sessions
+        .save_operator(StoredOperator {
+            id: "primary".to_string(),
+            username: USERNAME.to_string(),
+            password_hash: auth::hash_password(PASSWORD).expect("the password is long enough"),
+            updated_at: now,
+        })
+        .await
+        .expect("the operator is stored");
+
+    identities
+        .save_identity(StoredIdentity {
+            instance_id: "instance-1".to_string(),
+            private_key_pem: "not-a-real-key".to_string(),
+            created_at: now,
+        })
+        .await
+        .expect("the identity is stored");
+
+    devices
+        .save_subject(StoredSubject {
+            id: "10000000-0000-4000-8000-000000000001".to_string(),
+            tracking_time_zone: "Asia/Shanghai".to_string(),
+            created_at: now,
+        })
+        .await
+        .expect("the subject is stored");
+
+    let state = ApiState {
+        sessions: Arc::new(sessions),
+        identities: Arc::new(identities),
+        devices: Arc::new(devices),
+        ingestion: Arc::new(SqliteIngestionStore::new(store.pool().clone())),
+        review: Arc::new(SqliteReviewStore::new(store.pool().clone())),
+        endpoint: "https://192.168.1.42:8443/api/v1".to_string(),
+        server_key_sha256: FINGERPRINT.to_string(),
+        admin_enabled: true,
+        clock: Arc::new(SystemClock),
+    };
+
+    Router::new()
+        .nest("/api/v1", api_router(state.clone()))
+        .nest("/dashboard", dashboard::router(state))
+}
+
+/// Signs in through the versioned API and returns the cookie and the write token.
+async fn api_sign_in(app: &Router) -> (String, String) {
+    let response = app
+        .clone()
+        .oneshot(
+            Request::post("/api/v1/admin/sessions")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(format!(
+                    r#"{{"username":"{USERNAME}","password":"{PASSWORD}"}}"#
+                )))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), StatusCode::OK);
+    let cookie = response
+        .headers()
+        .get(header::SET_COOKIE)
+        .and_then(|value| value.to_str().ok())
+        .expect("the session cookie is set")
+        .split(';')
+        .next()
+        .expect("the cookie has a name and a value")
+        .to_string();
+
+    let body = to_bytes(response.into_body(), 4096).await.unwrap();
+    let token = serde_json::from_slice::<serde_json::Value>(&body).unwrap()["csrf_token"]
+        .as_str()
+        .expect("the body carries the write token")
+        .to_string();
+
+    (cookie, token)
+}
+
+/// Signs in with the form of the dashboard and returns the session cookie.
+async fn dashboard_sign_in(app: &Router) -> String {
+    let response = app
+        .clone()
+        .oneshot(
+            Request::post("/dashboard/sign-in")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(format!(
+                    "username={USERNAME}&password=correct%20horse%20battery"
+                )))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert_eq!(
+        response
+            .headers()
+            .get(header::LOCATION)
+            .and_then(|value| value.to_str().ok()),
+        Some("/dashboard/review")
+    );
+
+    response
+        .headers()
+        .get(header::SET_COOKIE)
+        .and_then(|value| value.to_str().ok())
+        .expect("the session cookie is set")
+        .split(';')
+        .next()
+        .expect("the cookie has a name and a value")
+        .to_string()
+}
+
+/// Pairs a phone and returns its upload credential.
+async fn pair(app: &Router, cookie: &str, token: &str, label: &str) -> String {
+    let response = app
+        .clone()
+        .oneshot(
+            Request::post("/api/v1/admin/pairing-codes")
+                .header(header::COOKIE, cookie.to_string())
+                .header("x-csrf-token", token.to_string())
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let body = to_bytes(response.into_body(), 4096).await.unwrap();
+    let payload = serde_json::from_slice::<serde_json::Value>(&body).unwrap();
+    let code = payload["pairing_code"].as_str().expect("a pairing code");
+
+    let response = app
+        .clone()
+        .oneshot(
+            Request::post("/api/v1/pairing/claims")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(format!(
+                    r#"{{"pairing_code":"{code}","device_label":"{label}"}}"#
+                )))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let body = to_bytes(response.into_body(), 4096).await.unwrap();
+    let enrollment = serde_json::from_slice::<serde_json::Value>(&body).unwrap();
+
+    enrollment["upload_token"]
+        .as_str()
+        .expect("an upload token")
+        .to_string()
+}
+
+/// One reading revision of a batch.
+fn revision(reading_id: &str, revision: u32, spo2: f64, beats: i64) -> serde_json::Value {
+    serde_json::json!({
+        "reading_id": reading_id,
+        "revision": revision,
+        "tracking_date": TRACKING_DATE,
+        "checkpoint_id": "morning_quiet",
+        "measurement": {
+            "spo2_percent": spo2,
+            "heart_rate_bpm": beats,
+            "measured_at": "2026-12-06T00:30:00Z",
+            "entered_time_zone": "Asia/Shanghai",
+            "entered_offset_minutes": 480
+        }
+    })
+}
+
+/// Uploads a batch with the credential of a phone.
+async fn upload(
+    app: &Router,
+    token: &str,
+    readings: Vec<serde_json::Value>,
+) -> (StatusCode, serde_json::Value) {
+    let body = serde_json::json!({ "readings": readings });
+    let response = app
+        .clone()
+        .oneshot(
+            Request::post("/api/v1/reading-batches")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                .body(Body::from(body.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    let status = response.status();
+    let body = to_bytes(response.into_body(), 8192).await.unwrap();
+    let value = serde_json::from_slice(&body).unwrap_or(serde_json::Value::Null);
+    (status, value)
+}
+
+/// Two phones that disagree about the same checkpoint.
+async fn conflict(app: &Router, cookie: &str, token: &str) -> String {
+    let first = pair(app, cookie, token, "Caregiver phone A").await;
+    let second = pair(app, cookie, token, "Caregiver phone B").await;
+
+    let (status, _) = upload(app, &first, vec![revision(FIRST_READING, 1, 97.5, 67)]).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, _) = upload(app, &second, vec![revision(SECOND_READING, 1, 96.5, 67)]).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let response = app
+        .clone()
+        .oneshot(
+            Request::get(format!(
+                "/api/v1/admin/conflicts?from={TRACKING_DATE}&through={TRACKING_DATE}"
+            ))
+            .header(header::COOKIE, cookie.to_string())
+            .body(Body::empty())
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = to_bytes(response.into_body(), 8192).await.unwrap();
+    let list = serde_json::from_slice::<serde_json::Value>(&body).unwrap();
+
+    list["conflicts"][0]["checkpoint_record_id"]
+        .as_str()
+        .expect("a checkpoint record")
+        .to_string()
+}
+
+/// Loads a page of the dashboard.
+async fn page(app: &Router, cookie: &str, path: &str) -> (StatusCode, String) {
+    let response = app
+        .clone()
+        .oneshot(
+            Request::get(path)
+                .header(header::COOKIE, cookie.to_string())
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    let status = response.status();
+    let body = to_bytes(response.into_body(), 65536).await.unwrap();
+    (
+        status,
+        String::from_utf8(body.to_vec()).expect("the page is text"),
+    )
+}
+
+/// Sends a form of the dashboard.
+async fn post_form(
+    app: &Router,
+    cookie: &str,
+    path: &str,
+    fields: &[(&str, &str)],
+) -> (StatusCode, String, Option<String>) {
+    let body = fields
+        .iter()
+        .map(|(name, value)| format!("{name}={value}"))
+        .collect::<Vec<_>>()
+        .join("&");
+    let response = app
+        .clone()
+        .oneshot(
+            Request::post(path)
+                .header(header::COOKIE, cookie.to_string())
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(body))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    let status = response.status();
+    let location = response
+        .headers()
+        .get(header::LOCATION)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_string);
+    let body = to_bytes(response.into_body(), 65536).await.unwrap();
+    (
+        status,
+        String::from_utf8(body.to_vec()).expect("the page is text"),
+        location,
+    )
+}
+
+/// Reads the value of a hidden field of a page.
+fn hidden(html: &str, name: &str) -> String {
+    let marker = format!("name=\"{name}\" value=\"");
+    let start = html
+        .find(&marker)
+        .unwrap_or_else(|| panic!("the page carries the field {name}"))
+        + marker.len();
+    let end = start
+        + html[start..]
+            .find('\"')
+            .unwrap_or_else(|| panic!("the field {name} ends"));
+    html[start..end].to_string()
+}
+
+#[tokio::test]
+async fn an_anonymous_visitor_is_sent_to_the_sign_in_page() {
+    let (app, _) = harness().await;
+
+    let response = app
+        .clone()
+        .oneshot(
+            Request::get("/dashboard/review")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert_eq!(
+        response
+            .headers()
+            .get(header::LOCATION)
+            .and_then(|value| value.to_str().ok()),
+        Some("/dashboard/sign-in")
+    );
+}
+
+#[tokio::test]
+async fn a_wrong_password_leaves_the_operator_on_the_sign_in_page() {
+    let (app, _) = harness().await;
+
+    let (status, body, _) = post_form(
+        &app,
+        "",
+        "/dashboard/sign-in",
+        &[
+            ("username", USERNAME),
+            ("password", "wrong%20horse%20battery"),
+        ],
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert!(body.contains("The password is wrong."));
+}
+
+#[tokio::test]
+async fn the_pending_list_names_the_checkpoints_that_wait_for_a_decision() {
+    let (app, _) = harness().await;
+    let (api_cookie, api_token) = api_sign_in(&app).await;
+    let record_id = conflict(&app, &api_cookie, &api_token).await;
+    let cookie = dashboard_sign_in(&app).await;
+
+    let (status, body) = page(
+        &app,
+        &cookie,
+        &format!("/dashboard/review?from={TRACKING_DATE}&through={TRACKING_DATE}"),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains(TRACKING_DATE), "the tracking date is shown");
+    assert!(body.contains("Morning quiet"), "the checkpoint is named");
+    assert!(
+        body.contains(&format!("/dashboard/review/{record_id}")),
+        "the review can be opened"
+    );
+}
+
+#[tokio::test]
+async fn the_checkpoint_page_shows_the_readings_side_by_side() {
+    let (app, _) = harness().await;
+    let (api_cookie, api_token) = api_sign_in(&app).await;
+    let record_id = conflict(&app, &api_cookie, &api_token).await;
+    let cookie = dashboard_sign_in(&app).await;
+
+    let (status, body) = page(&app, &cookie, &format!("/dashboard/review/{record_id}")).await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        body.contains("Caregiver phone A"),
+        "the first source is named"
+    );
+    assert!(
+        body.contains("Caregiver phone B"),
+        "the second source is named"
+    );
+    assert!(body.contains("97.5 %"), "the first value is shown");
+    assert!(body.contains("96.5 %"), "the second value is shown");
+    assert!(body.contains("67 bpm"), "the heart rate is shown");
+    assert!(
+        body.contains("2026-12-06 08:30:00 (Asia/Shanghai)"),
+        "the moment of the reading is shown with its time zone"
+    );
+    assert!(
+        body.contains("Waiting for a decision"),
+        "the state of the checkpoint is shown"
+    );
+}
+
+#[tokio::test]
+async fn the_pages_are_reachable_with_the_keyboard() {
+    let (app, _) = harness().await;
+    let (api_cookie, api_token) = api_sign_in(&app).await;
+    let record_id = conflict(&app, &api_cookie, &api_token).await;
+    let cookie = dashboard_sign_in(&app).await;
+
+    let (_, body) = page(&app, &cookie, &format!("/dashboard/review/{record_id}")).await;
+
+    assert!(
+        body.contains("Skip to the main content"),
+        "the page starts with a link that skips to the content"
+    );
+    assert!(
+        body.contains("<button type=\"submit\""),
+        "the actions are real buttons"
+    );
+    assert!(
+        body.contains("href=\"#main\""),
+        "the skip link points at the content"
+    );
+}
+
+#[tokio::test]
+async fn the_operator_keeps_one_reading_from_the_dashboard() {
+    let (app, pool) = harness().await;
+    let (api_cookie, api_token) = api_sign_in(&app).await;
+    let record_id = conflict(&app, &api_cookie, &api_token).await;
+    let cookie = dashboard_sign_in(&app).await;
+
+    let (_, body) = page(&app, &cookie, &format!("/dashboard/review/{record_id}")).await;
+    let token = hidden(&body, "csrf_token");
+    let version = hidden(&body, "expected_review_version");
+    let candidate = hidden(&body, "candidate_id");
+
+    let (status, _, location) = post_form(
+        &app,
+        &cookie,
+        &format!("/dashboard/review/{record_id}/decide"),
+        &[
+            ("csrf_token", &token),
+            ("expected_review_version", &version),
+            ("action", "keep_candidate"),
+            ("candidate_id", &candidate),
+        ],
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(
+        location,
+        Some(format!("/dashboard/review/{record_id}?result=kept"))
+    );
+
+    let decisions: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM review_decisions")
+        .fetch_one(&pool)
+        .await
+        .expect("the decisions can be counted");
+    assert_eq!(decisions, 1, "the decision is written down");
+
+    let (_, body) = page(
+        &app,
+        &cookie,
+        &format!("/dashboard/review/{record_id}?result=kept"),
+    )
+    .await;
+    assert!(body.contains("The reading was kept."));
+    assert!(body.contains("Accepted"), "the checkpoint is accepted now");
+    assert!(
+        body.contains("Kept one reading"),
+        "the history names the decision"
+    );
+    assert!(body.contains(USERNAME), "the history names the reviewer");
+}
+
+#[tokio::test]
+async fn the_operator_enters_a_replacement_from_the_dashboard() {
+    let (app, pool) = harness().await;
+    let (api_cookie, api_token) = api_sign_in(&app).await;
+    let record_id = conflict(&app, &api_cookie, &api_token).await;
+    let cookie = dashboard_sign_in(&app).await;
+
+    let (_, body) = page(&app, &cookie, &format!("/dashboard/review/{record_id}")).await;
+    let token = hidden(&body, "csrf_token");
+    let version = hidden(&body, "expected_review_version");
+
+    let (status, _, location) = post_form(
+        &app,
+        &cookie,
+        &format!("/dashboard/review/{record_id}/decide"),
+        &[
+            ("csrf_token", &token),
+            ("expected_review_version", &version),
+            ("action", "enter_replacement"),
+            ("spo2_percent", "98"),
+            ("heart_rate_bpm", "86"),
+            ("measured_at", "2026-12-06T08:32"),
+            ("entered_time_zone", "Asia%2FShanghai"),
+        ],
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(
+        location,
+        Some(format!("/dashboard/review/{record_id}?result=replaced"))
+    );
+
+    let decisions: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM review_decisions")
+        .fetch_one(&pool)
+        .await
+        .expect("the decisions can be counted");
+    assert_eq!(decisions, 1, "the decision is written down");
+
+    let (_, body) = page(&app, &cookie, &format!("/dashboard/review/{record_id}")).await;
+    assert!(
+        body.contains("Entered by the operator"),
+        "the source is named"
+    );
+    assert!(body.contains("98 %"), "the replacement is shown");
+}
+
+#[tokio::test]
+async fn the_discard_asks_first_and_names_the_checkpoint() {
+    let (app, pool) = harness().await;
+    let (api_cookie, api_token) = api_sign_in(&app).await;
+    let record_id = conflict(&app, &api_cookie, &api_token).await;
+    let cookie = dashboard_sign_in(&app).await;
+
+    let (status, body) = page(
+        &app,
+        &cookie,
+        &format!("/dashboard/review/{record_id}/discard"),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        body.contains(TRACKING_DATE),
+        "the confirmation names the tracking date"
+    );
+    assert!(
+        body.contains("morning_quiet"),
+        "the confirmation names the checkpoint"
+    );
+    assert!(body.contains("97.5 %"), "the confirmation names the values");
+    assert!(
+        body.contains("stay in the history"),
+        "the confirmation says that the readings stay visible"
+    );
+
+    let decisions: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM review_decisions")
+        .fetch_one(&pool)
+        .await
+        .expect("the decisions can be counted");
+    assert_eq!(decisions, 0, "the confirmation decides nothing yet");
+}
+
+#[tokio::test]
+async fn the_discard_keeps_the_received_readings_in_the_history() {
+    let (app, pool) = harness().await;
+    let (api_cookie, api_token) = api_sign_in(&app).await;
+    let record_id = conflict(&app, &api_cookie, &api_token).await;
+    let cookie = dashboard_sign_in(&app).await;
+
+    let (_, body) = page(
+        &app,
+        &cookie,
+        &format!("/dashboard/review/{record_id}/discard"),
+    )
+    .await;
+    let token = hidden(&body, "csrf_token");
+    let version = hidden(&body, "expected_review_version");
+
+    let (status, _, location) = post_form(
+        &app,
+        &cookie,
+        &format!("/dashboard/review/{record_id}/discard"),
+        &[
+            ("csrf_token", &token),
+            ("expected_review_version", &version),
+        ],
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(
+        location,
+        Some(format!("/dashboard/review/{record_id}?result=discarded"))
+    );
+
+    let revisions: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM reading_revisions")
+        .fetch_one(&pool)
+        .await
+        .expect("the revisions can be counted");
+    assert_eq!(revisions, 2, "the submitted readings are kept");
+
+    let (_, body) = page(&app, &cookie, &format!("/dashboard/review/{record_id}")).await;
+    assert!(
+        body.contains("Discarded, the checkpoint is a gap"),
+        "the state of the checkpoint is shown"
+    );
+    assert!(
+        body.contains("97.5 %") && body.contains("96.5 %"),
+        "the received readings stay visible in the history"
+    );
+    assert!(
+        body.contains("Discarded every reading"),
+        "the history names the decision"
+    );
+}
+
+#[tokio::test]
+async fn a_decision_against_an_outdated_page_is_refused_with_feedback() {
+    let (app, pool) = harness().await;
+    let (api_cookie, api_token) = api_sign_in(&app).await;
+    let record_id = conflict(&app, &api_cookie, &api_token).await;
+    let cookie = dashboard_sign_in(&app).await;
+
+    let (_, body) = page(&app, &cookie, &format!("/dashboard/review/{record_id}")).await;
+    let token = hidden(&body, "csrf_token");
+    let version = hidden(&body, "expected_review_version");
+    let candidate = hidden(&body, "candidate_id");
+
+    let first = pair(&app, &api_cookie, &api_token, "Caregiver phone C").await;
+    let (status, _) = upload(
+        &app,
+        &first,
+        vec![revision(
+            "30000000-0000-4000-8000-000000000003",
+            1,
+            95.5,
+            70,
+        )],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, body, _) = post_form(
+        &app,
+        &cookie,
+        &format!("/dashboard/review/{record_id}/decide"),
+        &[
+            ("csrf_token", &token),
+            ("expected_review_version", &version),
+            ("action", "keep_candidate"),
+            ("candidate_id", &candidate),
+        ],
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(
+        body.contains("changed while the page was open"),
+        "the operator is told that the checkpoint changed"
+    );
+    assert!(body.contains("97.5 %"), "the readings are shown again");
+
+    let decisions: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM review_decisions")
+        .fetch_one(&pool)
+        .await
+        .expect("the decisions can be counted");
+    assert_eq!(decisions, 0, "the outdated decision is not written down");
+}
+
+#[tokio::test]
+async fn a_form_without_the_token_of_the_session_is_refused() {
+    let (app, _) = harness().await;
+    let (api_cookie, api_token) = api_sign_in(&app).await;
+    let record_id = conflict(&app, &api_cookie, &api_token).await;
+    let cookie = dashboard_sign_in(&app).await;
+
+    let (_, body) = page(&app, &cookie, &format!("/dashboard/review/{record_id}")).await;
+    let version = hidden(&body, "expected_review_version");
+    let candidate = hidden(&body, "candidate_id");
+
+    let (status, _, _) = post_form(
+        &app,
+        &cookie,
+        &format!("/dashboard/review/{record_id}/decide"),
+        &[
+            ("csrf_token", "not-the-token"),
+            ("expected_review_version", &version),
+            ("action", "keep_candidate"),
+            ("candidate_id", &candidate),
+        ],
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn the_operator_signs_out_again() {
+    let (app, _) = harness().await;
+    let cookie = dashboard_sign_in(&app).await;
+
+    let (_, body) = page(&app, &cookie, "/dashboard/review").await;
+    let token = hidden(&body, "csrf_token");
+
+    let (status, _, location) = post_form(
+        &app,
+        &cookie,
+        "/dashboard/sign-out",
+        &[("csrf_token", &token)],
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(location, Some("/dashboard/sign-in".to_string()));
+
+    let (status, _) = page(&app, &cookie, "/dashboard/review").await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "the session is over");
+}

@@ -75,10 +75,32 @@ pub fn new_token() -> String {
 
 /// Hashes a secret for storage.
 pub fn hash_token(token: &str) -> String {
-    Sha256::digest(token.as_bytes())
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    to_hex(&Sha256::digest(token.as_bytes()))
+}
+
+/// Derives the form token of a session.
+///
+/// An HTML form cannot carry a header, so the pages of the dashboard put a token into a
+/// hidden field. The token is derived from the session token, so the server can compute
+/// it while it renders a page and the database still keeps only hashes. The derivation
+/// is one way, so the form token does not reveal the session token.
+pub fn form_token(session_token: &str, session_id: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(session_token.as_bytes());
+    hasher.update(b"|");
+    hasher.update(session_id.as_bytes());
+    hasher.update(b"|form");
+    to_hex(&hasher.finalize())
+}
+
+/// Reports whether the presented form token is the one of the session.
+pub fn matches_form_token(expected: &str, presented: &str) -> bool {
+    constant_time_eq(expected.as_bytes(), presented.as_bytes())
+}
+
+/// Writes bytes as the hexadecimal text the database keeps.
+fn to_hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 /// The moment a session created now expires.
@@ -157,6 +179,16 @@ mod tests {
         let hash = hash_token(&token);
         assert!(matches_secret(&hash, &token));
         assert!(!matches_secret(&hash, "another secret"));
+    }
+
+    #[test]
+    fn a_form_token_belongs_to_its_session_only() {
+        let token = new_token();
+        let form = form_token(&token, "session-1");
+
+        assert!(matches_form_token(&form, &form));
+        assert!(!matches_form_token(&form, &form_token(&token, "session-2")));
+        assert!(!matches_form_token(&form, "another secret"));
     }
 
     #[test]

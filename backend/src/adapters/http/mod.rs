@@ -23,6 +23,7 @@ use crate::application::ports::{
 };
 
 pub mod admin;
+pub mod dashboard;
 pub mod device;
 
 /// Builds the router for the service's operational endpoints.

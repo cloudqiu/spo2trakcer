@@ -1,0 +1,1217 @@
+//! The pages of the operator dashboard.
+//!
+//! The dashboard is the place where the operator resolves the checkpoints that wait for
+//! a decision. It renders its pages on the server, so a page works without a script and
+//! every action is a real form that the keyboard can reach.
+//!
+//! The pages live outside the versioned API: the contract describes the JSON of the
+//! service, while the dashboard is the human side of the same use cases.
+
+use askama::Template;
+use axum::extract::rejection::{FormRejection, QueryRejection};
+use axum::extract::{Form, Path, Query, State};
+use axum::http::{header, HeaderMap, Method, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::Router;
+use chrono::{DateTime, Duration, LocalResult, NaiveDate, NaiveDateTime, TimeZone, Utc};
+use chrono_tz::{OffsetComponents, Tz};
+use serde::Deserialize;
+use uuid::Uuid;
+
+use crate::adapters::http::admin::{self, AdminSession};
+use crate::adapters::http::{problem, ApiState};
+use crate::application::auth;
+use crate::application::ingestion::MeasurementRequest;
+use crate::application::review::{
+    parse_version_token, CheckpointView, Review, ReviewError, Reviewer, SelectionRequest,
+    SelectionView,
+};
+use spo2_tracker_domain::checkpoint::CheckpointId;
+use spo2_tracker_domain::measurement::Measurement;
+use spo2_tracker_domain::reconciliation::{AcceptedSource, OutcomeStatus};
+
+/// The stylesheet of the dashboard.
+const STYLES: &str = include_str!("../../../static/dashboard.css");
+
+/// The days the pending list covers when the operator names no range.
+const DEFAULT_RANGE_DAYS: i64 = 365;
+
+/// Builds the router of the dashboard.
+pub fn router(state: ApiState) -> Router {
+    Router::new()
+        .route("/", get(root))
+        .route("/sign-in", get(sign_in_page).post(sign_in))
+        .route("/sign-out", post(sign_out))
+        .route("/review", get(pending))
+        .route("/review/{record_id}", get(checkpoint_page))
+        .route("/review/{record_id}/decide", post(decide))
+        .route(
+            "/review/{record_id}/discard",
+            get(discard_page).post(discard),
+        )
+        .route("/dashboard.css", get(stylesheet))
+        .fallback(unknown_page)
+        .with_state(state)
+}
+
+/// The page the dashboard starts at.
+async fn root(State(state): State<ApiState>, headers: HeaderMap) -> Response {
+    match admin::session_of(&state, &headers).await {
+        Ok(_) => redirect(StatusCode::SEE_OTHER, "/dashboard/review"),
+        Err(_) => redirect(StatusCode::SEE_OTHER, "/dashboard/sign-in"),
+    }
+}
+
+/// The form the operator signs in with.
+#[derive(Deserialize)]
+pub struct SignInForm {
+    pub username: String,
+    pub password: String,
+}
+
+/// The form that ends the session.
+#[derive(Deserialize)]
+pub struct SignOutForm {
+    pub csrf_token: String,
+}
+
+/// The decision the operator makes.
+#[derive(Deserialize)]
+pub struct DecisionForm {
+    pub csrf_token: String,
+    pub expected_review_version: String,
+    pub action: String,
+    #[serde(default)]
+    pub candidate_id: Option<String>,
+    #[serde(default)]
+    pub spo2_percent: Option<String>,
+    #[serde(default)]
+    pub heart_rate_bpm: Option<String>,
+    #[serde(default)]
+    pub measured_at: Option<String>,
+    #[serde(default)]
+    pub entered_time_zone: Option<String>,
+}
+
+/// The discard the operator confirms.
+#[derive(Deserialize)]
+pub struct DiscardForm {
+    pub csrf_token: String,
+    pub expected_review_version: String,
+}
+
+/// The range of tracking dates the pending list shows.
+#[derive(Deserialize)]
+pub struct RangeQuery {
+    pub from: Option<String>,
+    pub through: Option<String>,
+}
+
+/// The message the pages carry after a decision.
+#[derive(Deserialize)]
+pub struct ResultQuery {
+    pub result: Option<String>,
+}
+
+/// The page the operator signs in on.
+#[derive(Template)]
+#[template(path = "sign_in.html")]
+struct SignInPage {
+    title: &'static str,
+    signed_in: bool,
+    operator: String,
+    form_token: String,
+    username: String,
+    feedback: String,
+}
+
+/// The list of the checkpoints that wait for a decision.
+#[derive(Template)]
+#[template(path = "pending.html")]
+struct PendingPage {
+    title: &'static str,
+    signed_in: bool,
+    operator: String,
+    form_token: String,
+    from: String,
+    through: String,
+    count: usize,
+    conflicts: Vec<PendingRow>,
+    feedback: String,
+}
+
+/// One checkpoint of the pending list.
+struct PendingRow {
+    record_id: String,
+    tracking_date: String,
+    checkpoint_label: &'static str,
+    candidate_count: usize,
+}
+
+/// The page of one checkpoint.
+#[derive(Template)]
+#[template(path = "checkpoint.html")]
+struct CheckpointPage {
+    title: &'static str,
+    signed_in: bool,
+    operator: String,
+    form_token: String,
+    record_id: String,
+    tracking_date: String,
+    checkpoint_id: &'static str,
+    checkpoint_label: &'static str,
+    review_version: String,
+    status_label: &'static str,
+    needs_review: bool,
+    source_label: String,
+    has_accepted: bool,
+    accepted_spo2: String,
+    accepted_heart_rate: String,
+    accepted_measured_at: String,
+    candidates: Vec<CandidateRow>,
+    decisions: Vec<DecisionRow>,
+    discarded: Vec<ReadingRow>,
+    zone: String,
+    default_local: String,
+    result: String,
+    feedback: String,
+}
+
+/// One reading of a checkpoint.
+struct CandidateRow {
+    candidate_id: String,
+    source_label: String,
+    spo2: String,
+    heart_rate: String,
+    measured_at: String,
+    recorded_at: String,
+    revision: u32,
+    arrived_later: bool,
+    kept: bool,
+}
+
+/// One decision of the operator.
+struct DecisionRow {
+    decided_at: String,
+    reviewer_label: String,
+    action_label: &'static str,
+    details: String,
+    reviewed_version: String,
+}
+
+/// One measurement of the history.
+struct ReadingRow {
+    spo2: String,
+    heart_rate: String,
+    measured_at: String,
+}
+
+/// The page that confirms a discard.
+#[derive(Template)]
+#[template(path = "discard.html")]
+struct DiscardPage {
+    title: &'static str,
+    signed_in: bool,
+    operator: String,
+    form_token: String,
+    record_id: String,
+    tracking_date: String,
+    checkpoint_id: &'static str,
+    checkpoint_label: &'static str,
+    review_version: String,
+    candidate_count: usize,
+    candidates: Vec<CandidateRow>,
+    feedback: String,
+}
+
+/// The page that answers a page which is not there.
+#[derive(Template)]
+#[template(path = "error.html")]
+struct ErrorPage {
+    title: &'static str,
+    signed_in: bool,
+    operator: String,
+    form_token: String,
+    message: String,
+}
+
+/// The page the operator signs in on.
+async fn sign_in_page(State(state): State<ApiState>, headers: HeaderMap) -> Response {
+    if admin::session_of(&state, &headers).await.is_ok() {
+        return redirect(StatusCode::SEE_OTHER, "/dashboard/review");
+    }
+    html(sign_in_model(String::new(), String::new()))
+}
+
+/// Signs the operator in.
+async fn sign_in(
+    State(state): State<ApiState>,
+    form: Result<Form<SignInForm>, FormRejection>,
+) -> Response {
+    let form = match form {
+        Ok(Form(form)) => form,
+        Err(_) => {
+            return html_status(
+                StatusCode::BAD_REQUEST,
+                &sign_in_model(
+                    String::new(),
+                    "The sign-in form is not readable.".to_string(),
+                ),
+            )
+        }
+    };
+
+    if !state.admin_enabled {
+        return html_status(
+            StatusCode::SERVICE_UNAVAILABLE,
+            &sign_in_model(
+                form.username.clone(),
+                "The dashboard has no operator credential.".to_string(),
+            ),
+        );
+    }
+
+    let operator = match state
+        .sessions
+        .load_operator(form.username.trim().to_string())
+        .await
+    {
+        Ok(Some(operator)) => operator,
+        Ok(None) => {
+            return html_status(
+                StatusCode::UNAUTHORIZED,
+                &sign_in_model(
+                    form.username.clone(),
+                    "The operator is unknown.".to_string(),
+                ),
+            )
+        }
+        Err(failure) => {
+            return problem(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "temporarily_unavailable",
+                Some(failure.reason),
+            )
+        }
+    };
+
+    if !auth::verify_password(&operator.password_hash, &form.password) {
+        return html_status(
+            StatusCode::UNAUTHORIZED,
+            &sign_in_model(form.username.clone(), "The password is wrong.".to_string()),
+        );
+    }
+
+    let started = match admin::start_session(&state, operator.id.clone()).await {
+        Ok(started) => started,
+        Err(refusal) => return refusal,
+    };
+
+    let mut response = redirect(StatusCode::SEE_OTHER, "/dashboard/review");
+    response
+        .headers_mut()
+        .insert(header::SET_COOKIE, started.cookie.parse().unwrap());
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
+    response
+}
+
+/// Ends the session of the operator.
+async fn sign_out(
+    State(state): State<ApiState>,
+    headers: HeaderMap,
+    method: Method,
+    form: Result<Form<SignOutForm>, FormRejection>,
+) -> Response {
+    let form = match form {
+        Ok(Form(form)) => form,
+        Err(_) => return error_page(StatusCode::BAD_REQUEST, "The form is not readable."),
+    };
+
+    let session = match admin::require_form_session(
+        &state,
+        &headers,
+        &method,
+        Some(&form.csrf_token),
+    )
+    .await
+    {
+        Ok(session) => session,
+        Err(refusal) if refusal.status() == StatusCode::UNAUTHORIZED => {
+            return redirect(StatusCode::SEE_OTHER, "/dashboard/sign-in")
+        }
+        Err(refusal) => return refusal,
+    };
+
+    if let Err(failure) = state
+        .sessions
+        .revoke_session(session.id.clone(), state.clock.now())
+        .await
+    {
+        return problem(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "temporarily_unavailable",
+            Some(failure.reason),
+        );
+    }
+
+    let mut response = redirect(StatusCode::SEE_OTHER, "/dashboard/sign-in");
+    response
+        .headers_mut()
+        .insert(header::SET_COOKIE, admin::cleared_cookie().parse().unwrap());
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
+    response
+}
+
+/// The checkpoints that wait for a decision.
+async fn pending(
+    State(state): State<ApiState>,
+    headers: HeaderMap,
+    query: Result<Query<RangeQuery>, QueryRejection>,
+) -> Response {
+    let session = match admin::session_of(&state, &headers).await {
+        Ok(session) => session,
+        Err(refusal) if refusal.status() == StatusCode::UNAUTHORIZED => {
+            return redirect(StatusCode::SEE_OTHER, "/dashboard/sign-in")
+        }
+        Err(refusal) => return refusal,
+    };
+
+    let today = state.clock.now().date_naive();
+    let mut from = today - Duration::days(DEFAULT_RANGE_DAYS);
+    let mut through = today;
+    let mut feedback = String::new();
+
+    if let Ok(Query(range)) = query {
+        if let Some(value) = range.from {
+            match NaiveDate::parse_from_str(&value, "%Y-%m-%d") {
+                Ok(date) => from = date,
+                Err(_) => feedback = format!("The start date {value} is not a date."),
+            }
+        }
+        if let Some(value) = range.through {
+            match NaiveDate::parse_from_str(&value, "%Y-%m-%d") {
+                Ok(date) => through = date,
+                Err(_) => feedback = format!("The end date {value} is not a date."),
+            }
+        }
+    }
+
+    let review = Review::new(state.review.clone());
+    let conflicts = match review.list_conflicts(from, through).await {
+        Ok(conflicts) => conflicts,
+        Err(ReviewError::InvalidRequest(detail)) => {
+            feedback = format!("The range is not usable: {detail}");
+            Vec::new()
+        }
+        Err(failure) => return review_failure(failure),
+    };
+
+    let rows = conflicts
+        .into_iter()
+        .map(|conflict| PendingRow {
+            record_id: conflict.checkpoint_record_id.to_string(),
+            tracking_date: conflict.tracking_date.to_string(),
+            checkpoint_label: checkpoint_label(conflict.checkpoint_id),
+            candidate_count: conflict.candidate_count,
+        })
+        .collect::<Vec<_>>();
+
+    let operator = operator_label(&state, &session).await;
+    let model = PendingPage {
+        title: "Pending reviews",
+        signed_in: true,
+        operator,
+        form_token: session.form_token.clone(),
+        from: from.to_string(),
+        through: through.to_string(),
+        count: rows.len(),
+        conflicts: rows,
+        feedback,
+    };
+    html(model)
+}
+
+/// The page of one checkpoint.
+async fn checkpoint_page(
+    State(state): State<ApiState>,
+    Path(record_id): Path<String>,
+    headers: HeaderMap,
+    query: Result<Query<ResultQuery>, QueryRejection>,
+) -> Response {
+    let session = match admin::session_of(&state, &headers).await {
+        Ok(session) => session,
+        Err(refusal) if refusal.status() == StatusCode::UNAUTHORIZED => {
+            return redirect(StatusCode::SEE_OTHER, "/dashboard/sign-in")
+        }
+        Err(refusal) => return refusal,
+    };
+
+    let id = match Uuid::parse_str(&record_id) {
+        Ok(id) => id,
+        Err(_) => return error_page(StatusCode::NOT_FOUND, "The checkpoint is unknown."),
+    };
+
+    let result = match query {
+        Ok(Query(query)) => result_message(query.result.as_deref()),
+        Err(_) => String::new(),
+    };
+
+    render_checkpoint(&state, &session, id, result, String::new(), StatusCode::OK).await
+}
+
+/// Records the decision of the operator.
+async fn decide(
+    State(state): State<ApiState>,
+    Path(record_id): Path<String>,
+    headers: HeaderMap,
+    method: Method,
+    form: Result<Form<DecisionForm>, FormRejection>,
+) -> Response {
+    let form = match form {
+        Ok(Form(form)) => form,
+        Err(_) => {
+            return error_page(
+                StatusCode::BAD_REQUEST,
+                "The form of the decision is not readable.",
+            )
+        }
+    };
+
+    let session = match admin::require_form_session(
+        &state,
+        &headers,
+        &method,
+        Some(&form.csrf_token),
+    )
+    .await
+    {
+        Ok(session) => session,
+        Err(refusal) if refusal.status() == StatusCode::UNAUTHORIZED => {
+            return redirect(StatusCode::SEE_OTHER, "/dashboard/sign-in")
+        }
+        Err(refusal) => return refusal,
+    };
+
+    let id = match Uuid::parse_str(&record_id) {
+        Ok(id) => id,
+        Err(_) => return error_page(StatusCode::NOT_FOUND, "The checkpoint is unknown."),
+    };
+
+    let version = match parse_version_token(&form.expected_review_version) {
+        Some(version) => version,
+        None => {
+            return render_checkpoint(
+                &state,
+                &session,
+                id,
+                String::new(),
+                "The review version of the page is not known. Load the page again.".to_string(),
+                StatusCode::BAD_REQUEST,
+            )
+            .await
+        }
+    };
+
+    let selection = match selection_of(&form) {
+        Ok(selection) => selection,
+        Err(detail) => {
+            return render_checkpoint(
+                &state,
+                &session,
+                id,
+                String::new(),
+                detail,
+                StatusCode::BAD_REQUEST,
+            )
+            .await
+        }
+    };
+
+    let reviewer = match reviewer_of(&state, &session).await {
+        Ok(reviewer) => reviewer,
+        Err(refusal) => return refusal,
+    };
+
+    let review = Review::new(state.review.clone());
+    match review
+        .decide(id, version, selection, reviewer, state.clock.now())
+        .await
+    {
+        Ok(_) => redirect(
+            StatusCode::SEE_OTHER,
+            &format!(
+                "/dashboard/review/{record_id}?result={}",
+                result_key(&form.action)
+            ),
+        ),
+        Err(failure) => {
+            let (status, feedback) = review_feedback(failure);
+            render_checkpoint(&state, &session, id, String::new(), feedback, status).await
+        }
+    }
+}
+
+/// The page that asks the operator to confirm a discard.
+async fn discard_page(
+    State(state): State<ApiState>,
+    Path(record_id): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    let session = match admin::session_of(&state, &headers).await {
+        Ok(session) => session,
+        Err(refusal) if refusal.status() == StatusCode::UNAUTHORIZED => {
+            return redirect(StatusCode::SEE_OTHER, "/dashboard/sign-in")
+        }
+        Err(refusal) => return refusal,
+    };
+
+    let id = match Uuid::parse_str(&record_id) {
+        Ok(id) => id,
+        Err(_) => return error_page(StatusCode::NOT_FOUND, "The checkpoint is unknown."),
+    };
+
+    render_discard(&state, &session, id, String::new(), StatusCode::OK).await
+}
+
+/// Discards the readings of a checkpoint.
+async fn discard(
+    State(state): State<ApiState>,
+    Path(record_id): Path<String>,
+    headers: HeaderMap,
+    method: Method,
+    form: Result<Form<DiscardForm>, FormRejection>,
+) -> Response {
+    let form = match form {
+        Ok(Form(form)) => form,
+        Err(_) => {
+            return error_page(
+                StatusCode::BAD_REQUEST,
+                "The form of the discard is not readable.",
+            )
+        }
+    };
+
+    let session = match admin::require_form_session(
+        &state,
+        &headers,
+        &method,
+        Some(&form.csrf_token),
+    )
+    .await
+    {
+        Ok(session) => session,
+        Err(refusal) if refusal.status() == StatusCode::UNAUTHORIZED => {
+            return redirect(StatusCode::SEE_OTHER, "/dashboard/sign-in")
+        }
+        Err(refusal) => return refusal,
+    };
+
+    let id = match Uuid::parse_str(&record_id) {
+        Ok(id) => id,
+        Err(_) => return error_page(StatusCode::NOT_FOUND, "The checkpoint is unknown."),
+    };
+
+    let version = match parse_version_token(&form.expected_review_version) {
+        Some(version) => version,
+        None => {
+            return render_discard(
+                &state,
+                &session,
+                id,
+                "The review version of the page is not known. Load the page again.".to_string(),
+                StatusCode::BAD_REQUEST,
+            )
+            .await
+        }
+    };
+
+    let reviewer = match reviewer_of(&state, &session).await {
+        Ok(reviewer) => reviewer,
+        Err(refusal) => return refusal,
+    };
+
+    let review = Review::new(state.review.clone());
+    match review
+        .decide(
+            id,
+            version,
+            SelectionRequest::DiscardAll,
+            reviewer,
+            state.clock.now(),
+        )
+        .await
+    {
+        Ok(_) => redirect(
+            StatusCode::SEE_OTHER,
+            &format!("/dashboard/review/{record_id}?result=discarded"),
+        ),
+        Err(failure) => {
+            let (status, feedback) = review_feedback(failure);
+            render_discard(&state, &session, id, feedback, status).await
+        }
+    }
+}
+
+/// The stylesheet of the dashboard.
+async fn stylesheet() -> Response {
+    let mut response = (StatusCode::OK, STYLES).into_response();
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        "text/css; charset=utf-8".parse().unwrap(),
+    );
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
+    response
+}
+
+/// The page of a path that has no page.
+async fn unknown_page() -> Response {
+    error_page(
+        StatusCode::NOT_FOUND,
+        "This page of the dashboard is not known.",
+    )
+}
+
+/// Renders the page of a checkpoint.
+async fn render_checkpoint(
+    state: &ApiState,
+    session: &AdminSession,
+    id: Uuid,
+    result: String,
+    feedback: String,
+    status: StatusCode,
+) -> Response {
+    let review = Review::new(state.review.clone());
+    let view = match review.load_checkpoint(id).await {
+        Ok(view) => view,
+        Err(ReviewError::NotFound) => {
+            return error_page(StatusCode::NOT_FOUND, "The checkpoint is unknown.")
+        }
+        Err(failure) => return review_failure(failure),
+    };
+
+    let operator = operator_label(state, session).await;
+    let zone = subject_zone(state).await;
+    let default_local = local_now(state, &zone);
+    let model = checkpoint_model(
+        &view,
+        session,
+        operator,
+        zone,
+        default_local,
+        result,
+        feedback,
+    );
+    html_status(status, &model)
+}
+
+/// Renders the page that confirms a discard.
+async fn render_discard(
+    state: &ApiState,
+    session: &AdminSession,
+    id: Uuid,
+    feedback: String,
+    status: StatusCode,
+) -> Response {
+    let review = Review::new(state.review.clone());
+    let view = match review.load_checkpoint(id).await {
+        Ok(view) => view,
+        Err(ReviewError::NotFound) => {
+            return error_page(StatusCode::NOT_FOUND, "The checkpoint is unknown.")
+        }
+        Err(failure) => return review_failure(failure),
+    };
+
+    let operator = operator_label(state, session).await;
+    let model = DiscardPage {
+        title: "Discard the readings",
+        signed_in: true,
+        operator,
+        form_token: session.form_token.clone(),
+        record_id: view.checkpoint_record_id.to_string(),
+        tracking_date: view.tracking_date.to_string(),
+        checkpoint_id: view.checkpoint_id.code(),
+        checkpoint_label: checkpoint_label(view.checkpoint_id),
+        review_version: view.review_version.clone(),
+        candidate_count: view.candidates.len(),
+        candidates: view
+            .candidates
+            .iter()
+            .map(|candidate| candidate_row(candidate, kept_candidate(&view)))
+            .collect(),
+        feedback,
+    };
+    html_status(status, &model)
+}
+
+/// The model of the page of a checkpoint.
+fn checkpoint_model(
+    view: &CheckpointView,
+    session: &AdminSession,
+    operator: String,
+    zone: String,
+    default_local: String,
+    result: String,
+    feedback: String,
+) -> CheckpointPage {
+    let kept = kept_candidate(view);
+    let candidates = view
+        .candidates
+        .iter()
+        .map(|candidate| candidate_row(candidate, kept))
+        .collect();
+
+    let decisions = view
+        .decisions
+        .iter()
+        .map(|decision| DecisionRow {
+            decided_at: format_moment(decision.decided_at),
+            reviewer_label: decision.reviewer_label.clone(),
+            action_label: action_label(decision),
+            details: decision_details(decision, view),
+            reviewed_version: decision.reviewed_version.clone(),
+        })
+        .collect();
+
+    CheckpointPage {
+        title: "Review a checkpoint",
+        signed_in: true,
+        operator,
+        form_token: session.form_token.clone(),
+        record_id: view.checkpoint_record_id.to_string(),
+        tracking_date: view.tracking_date.to_string(),
+        checkpoint_id: view.checkpoint_id.code(),
+        checkpoint_label: checkpoint_label(view.checkpoint_id),
+        review_version: view.review_version.clone(),
+        status_label: status_label(view.outcome.status),
+        needs_review: view.outcome.status == OutcomeStatus::NeedsReview,
+        source_label: source_label(view.outcome.source),
+        has_accepted: view.outcome.measurement.is_some(),
+        accepted_spo2: view
+            .outcome
+            .measurement
+            .as_ref()
+            .map(|reading| format!("{} %", reading.spo2().percent()))
+            .unwrap_or_default(),
+        accepted_heart_rate: view
+            .outcome
+            .measurement
+            .as_ref()
+            .map(|reading| format!("{} bpm", reading.heart_rate().beats_per_minute()))
+            .unwrap_or_default(),
+        accepted_measured_at: view
+            .outcome
+            .measurement
+            .as_ref()
+            .map(|reading| format_measurement(*reading))
+            .unwrap_or_default(),
+        candidates,
+        decisions,
+        discarded: view.discarded.iter().map(reading_row).collect(),
+        zone,
+        default_local,
+        result,
+        feedback,
+    }
+}
+
+/// The model of one reading of a checkpoint.
+fn candidate_row(
+    candidate: &crate::application::review::CandidateView,
+    kept: Option<Uuid>,
+) -> CandidateRow {
+    CandidateRow {
+        candidate_id: candidate.candidate_id.to_string(),
+        source_label: candidate.device_label.clone(),
+        spo2: format!("{} %", candidate.measurement.spo2().percent()),
+        heart_rate: format!(
+            "{} bpm",
+            candidate.measurement.heart_rate().beats_per_minute()
+        ),
+        measured_at: format_measurement(candidate.measurement),
+        recorded_at: format_moment(candidate.recorded_at),
+        revision: candidate.revision,
+        arrived_later: candidate.arrived_later,
+        kept: kept == Some(candidate.candidate_id),
+    }
+}
+
+/// The model of one measurement of the history.
+fn reading_row(measurement: &Measurement) -> ReadingRow {
+    ReadingRow {
+        spo2: format!("{} %", measurement.spo2().percent()),
+        heart_rate: format!("{} bpm", measurement.heart_rate().beats_per_minute()),
+        measured_at: format_measurement(*measurement),
+    }
+}
+
+/// The candidate the last decision kept.
+fn kept_candidate(view: &CheckpointView) -> Option<Uuid> {
+    view.decisions
+        .iter()
+        .rev()
+        .find_map(|decision| match decision.selection {
+            SelectionView::KeepCandidate { candidate_id } => Some(candidate_id),
+            _ => None,
+        })
+}
+
+/// The name of the action a decision made.
+fn action_label(decision: &crate::application::review::DecisionView) -> &'static str {
+    match decision.selection {
+        SelectionView::KeepCandidate { .. } => "Kept one reading",
+        SelectionView::DiscardAll => "Discarded every reading",
+        SelectionView::EnterReplacement { .. } => "Entered a replacement",
+    }
+}
+
+/// What a decision did, in words.
+fn decision_details(
+    decision: &crate::application::review::DecisionView,
+    view: &CheckpointView,
+) -> String {
+    match &decision.selection {
+        SelectionView::KeepCandidate { candidate_id } => match view
+            .candidates
+            .iter()
+            .find(|candidate| candidate.candidate_id == *candidate_id)
+        {
+            Some(candidate) => format!(
+                "Kept the reading of {} ({} and {} at {}).",
+                candidate.device_label,
+                candidate.measurement.spo2().percent(),
+                candidate.measurement.heart_rate().beats_per_minute(),
+                format_measurement(candidate.measurement)
+            ),
+            None => "Kept one reading.".to_string(),
+        },
+        SelectionView::DiscardAll => format!(
+            "Discarded {} reading(s); the checkpoint became a gap.",
+            view.candidates.len()
+        ),
+        SelectionView::EnterReplacement { measurement } => format!(
+            "Entered {} and {} at {} by hand.",
+            measurement.spo2().percent(),
+            measurement.heart_rate().beats_per_minute(),
+            format_measurement(*measurement)
+        ),
+    }
+}
+
+/// The name of the state of a checkpoint.
+fn status_label(status: OutcomeStatus) -> &'static str {
+    match status {
+        OutcomeStatus::Missing => "Missing",
+        OutcomeStatus::Accepted => "Accepted",
+        OutcomeStatus::NeedsReview => "Waiting for a decision",
+        OutcomeStatus::Discarded => "Discarded, the checkpoint is a gap",
+    }
+}
+
+/// The name of the source of an accepted reading.
+fn source_label(source: Option<AcceptedSource>) -> String {
+    match source {
+        Some(AcceptedSource::Device) => "A reading of a phone".to_string(),
+        Some(AcceptedSource::Manual) => "Entered by the operator".to_string(),
+        None => String::new(),
+    }
+}
+
+/// The name of a checkpoint of a tracking day.
+fn checkpoint_label(checkpoint_id: CheckpointId) -> &'static str {
+    match checkpoint_id {
+        CheckpointId::MorningQuiet => "Morning quiet",
+        CheckpointId::Lunchtime => "Lunchtime",
+        CheckpointId::Movement => "Movement",
+        CheckpointId::SleepTime => "Sleep time",
+    }
+}
+
+/// The moment of a decision, in words.
+fn format_moment(moment: DateTime<Utc>) -> String {
+    moment.format("%Y-%m-%d %H:%M:%S UTC").to_string()
+}
+
+/// The moment of a measurement, in the time zone it was entered with.
+fn format_measurement(measurement: Measurement) -> String {
+    let zone = measurement.entered_zone();
+    format!(
+        "{} ({})",
+        measurement
+            .measured_at()
+            .with_timezone(&zone)
+            .format("%Y-%m-%d %H:%M:%S"),
+        zone.name()
+    )
+}
+
+/// The choice the operator makes, read from the form.
+fn selection_of(form: &DecisionForm) -> Result<SelectionRequest, String> {
+    match form.action.as_str() {
+        "keep_candidate" => {
+            let candidate_id = form
+                .candidate_id
+                .as_deref()
+                .ok_or("The reading to keep is missing.".to_string())?;
+            let candidate_id = Uuid::parse_str(candidate_id)
+                .map_err(|_| "The reading to keep is unknown.".to_string())?;
+            Ok(SelectionRequest::KeepCandidate { candidate_id })
+        }
+        "enter_replacement" => Ok(SelectionRequest::EnterReplacement {
+            measurement: measurement_of(form)?,
+        }),
+        action => Err(format!("The action {action} is not known.")),
+    }
+}
+
+/// The measurement the operator entered, read from the form.
+///
+/// The moment is entered in the time zone of the reading, and the offset of that zone at
+/// that moment belongs to the measurement, so the domain can check the two.
+fn measurement_of(form: &DecisionForm) -> Result<MeasurementRequest, String> {
+    let spo2 = form
+        .spo2_percent
+        .as_deref()
+        .ok_or("The saturation is missing.".to_string())?
+        .parse::<f64>()
+        .map_err(|_| "The saturation is not a number.".to_string())?;
+    let heart_rate = form
+        .heart_rate_bpm
+        .as_deref()
+        .ok_or("The heart rate is missing.".to_string())?
+        .parse::<i64>()
+        .map_err(|_| "The heart rate is not a number.".to_string())?;
+    let local = form
+        .measured_at
+        .as_deref()
+        .ok_or("The moment of the measurement is missing.".to_string())?;
+    let local = NaiveDateTime::parse_from_str(local, "%Y-%m-%dT%H:%M")
+        .map_err(|_| "The moment of the measurement is not a date and a time.".to_string())?;
+    let zone_name = form
+        .entered_time_zone
+        .as_deref()
+        .ok_or("The time zone is missing.".to_string())?;
+    let zone: Tz = zone_name
+        .parse()
+        .map_err(|_| format!("The time zone {zone_name} is not known."))?;
+
+    let measured_at = match zone.from_local_datetime(&local) {
+        LocalResult::Single(moment) => moment.with_timezone(&Utc),
+        LocalResult::Ambiguous(moment, _) => moment.with_timezone(&Utc),
+        LocalResult::None => {
+            return Err(format!(
+                "The moment {local} does not exist in the time zone {zone_name}."
+            ))
+        }
+    };
+    let local = measured_at.with_timezone(&zone);
+    let zone_offset = local.offset();
+    let offset_seconds =
+        zone_offset.base_utc_offset().num_seconds() + zone_offset.dst_offset().num_seconds();
+    let offset = (offset_seconds / 60) as i32;
+
+    Ok(MeasurementRequest {
+        spo2_percent: spo2,
+        heart_rate_bpm: heart_rate,
+        measured_at,
+        entered_time_zone: zone_name.to_string(),
+        entered_offset_minutes: offset,
+    })
+}
+
+/// The message the pages carry after a decision.
+fn result_message(result: Option<&str>) -> String {
+    match result {
+        Some("kept") => "The reading was kept.".to_string(),
+        Some("replaced") => "The replacement was entered.".to_string(),
+        Some("discarded") => {
+            "The readings were discarded. They stay visible in the history.".to_string()
+        }
+        _ => String::new(),
+    }
+}
+
+/// The message the pages carry after a decision, in the address.
+fn result_key(action: &str) -> &'static str {
+    match action {
+        "keep_candidate" => "kept",
+        "enter_replacement" => "replaced",
+        _ => "kept",
+    }
+}
+
+/// The operator that makes the decision.
+async fn reviewer_of(state: &ApiState, session: &AdminSession) -> Result<Reviewer, Response> {
+    match state
+        .sessions
+        .load_operator_by_id(session.operator_id.clone())
+        .await
+    {
+        Ok(Some(operator)) => Ok(Reviewer {
+            id: operator.id,
+            label: operator.username,
+        }),
+        Ok(None) => Err(error_page(
+            StatusCode::UNAUTHORIZED,
+            "The operator of the session is unknown.",
+        )),
+        Err(failure) => Err(problem(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "temporarily_unavailable",
+            Some(failure.reason),
+        )),
+    }
+}
+
+/// The name of the operator, for the pages.
+async fn operator_label(state: &ApiState, session: &AdminSession) -> String {
+    match state
+        .sessions
+        .load_operator_by_id(session.operator_id.clone())
+        .await
+    {
+        Ok(Some(operator)) => operator.username,
+        _ => session.operator_id.clone(),
+    }
+}
+
+/// The time zone the subject is tracked in.
+async fn subject_zone(state: &ApiState) -> String {
+    match state.devices.load_subject().await {
+        Ok(Some(subject)) => subject.tracking_time_zone,
+        _ => "UTC".to_string(),
+    }
+}
+
+/// The local time of the moment, in the time zone of the subject.
+fn local_now(state: &ApiState, zone: &str) -> String {
+    let now = state.clock.now();
+    match zone.parse::<Tz>() {
+        Ok(zone) => now
+            .with_timezone(&zone)
+            .format("%Y-%m-%dT%H:%M")
+            .to_string(),
+        Err(_) => now.format("%Y-%m-%dT%H:%M").to_string(),
+    }
+}
+
+/// The model of the sign-in page.
+fn sign_in_model(username: String, feedback: String) -> SignInPage {
+    SignInPage {
+        title: "Sign in",
+        signed_in: false,
+        operator: String::new(),
+        form_token: String::new(),
+        username,
+        feedback,
+    }
+}
+
+/// The page that answers a failure of the review.
+fn error_page(status: StatusCode, message: &str) -> Response {
+    let model = ErrorPage {
+        title: "Something went wrong",
+        signed_in: false,
+        operator: String::new(),
+        form_token: String::new(),
+        message: message.to_string(),
+    };
+    html_status(status, &model)
+}
+
+/// The feedback of a failure of the review, for the operator.
+fn review_feedback(failure: ReviewError) -> (StatusCode, String) {
+    match failure {
+        ReviewError::Stale => (
+            StatusCode::CONFLICT,
+            "This checkpoint changed while the page was open. Its readings are shown again below, decide again.".to_string(),
+        ),
+        ReviewError::NotInReview => (
+            StatusCode::CONFLICT,
+            "This checkpoint does not wait for a decision any more.".to_string(),
+        ),
+        ReviewError::InvalidRequest(detail) => (StatusCode::BAD_REQUEST, detail),
+        ReviewError::NotFound => (StatusCode::NOT_FOUND, "The checkpoint is unknown.".to_string()),
+        ReviewError::Storage(failure) => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            failure.reason,
+        ),
+    }
+}
+
+/// The answer for a failure of the review.
+fn review_failure(failure: ReviewError) -> Response {
+    match failure {
+        ReviewError::InvalidRequest(detail) => {
+            problem(StatusCode::BAD_REQUEST, "invalid_request", Some(detail))
+        }
+        ReviewError::NotFound => problem(
+            StatusCode::NOT_FOUND,
+            "not_found",
+            Some("the checkpoint is unknown".to_string()),
+        ),
+        ReviewError::Stale => problem(
+            StatusCode::CONFLICT,
+            "stale_review",
+            Some("Reload the checkpoint before submitting your decision.".to_string()),
+        ),
+        ReviewError::NotInReview => problem(
+            StatusCode::CONFLICT,
+            "checkpoint_not_in_review",
+            Some("The checkpoint is not awaiting review.".to_string()),
+        ),
+        ReviewError::Storage(failure) => problem(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "temporarily_unavailable",
+            Some(failure.reason),
+        ),
+    }
+}
+
+/// Renders a page of the dashboard.
+fn html<T: Template>(model: T) -> Response {
+    html_status(StatusCode::OK, &model)
+}
+
+/// Renders a page of the dashboard with the status it answers with.
+fn html_status<T: Template>(status: StatusCode, model: &T) -> Response {
+    match model.render() {
+        Ok(body) => {
+            let mut response = (status, body).into_response();
+            response.headers_mut().insert(
+                header::CONTENT_TYPE,
+                "text/html; charset=utf-8".parse().unwrap(),
+            );
+            response
+                .headers_mut()
+                .insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
+            response
+        }
+        Err(error) => {
+            tracing::error!(%error, "the page of the dashboard could not be rendered");
+            problem(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "temporarily_unavailable",
+                Some("the page could not be rendered".to_string()),
+            )
+        }
+    }
+}
+
+/// Answers with a redirect.
+fn redirect(status: StatusCode, location: &str) -> Response {
+    let mut response = status.into_response();
+    response
+        .headers_mut()
+        .insert(header::LOCATION, location.parse().unwrap());
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
+    response
+}

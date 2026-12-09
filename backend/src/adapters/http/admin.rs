@@ -38,6 +38,8 @@ pub struct AdminSession {
     /// The operator the session belongs to.
     pub operator_id: String,
     pub csrf_token_hash: String,
+    /// The token a form of the dashboard carries.
+    pub form_token: String,
     pub expires_at: chrono::DateTime<chrono::Utc>,
 }
 
@@ -108,39 +110,72 @@ async fn sign_in(State(state): State<ApiState>, Json(request): Json<SignInReques
         );
     }
 
-    let now = state.clock.now();
-    let token = auth::new_token();
-    let csrf_token = auth::new_token();
-    let session = StoredSession {
-        id: uuid::Uuid::new_v4().to_string(),
-        operator_id: operator.id,
-        token_hash: auth::hash_token(&token),
-        csrf_token_hash: auth::hash_token(&csrf_token),
-        created_at: now,
-        expires_at: auth::expires_at(now),
-        revoked_at: None,
+    let started = match start_session(&state, operator.id.clone()).await {
+        Ok(started) => started,
+        Err(refusal) => return refusal,
     };
 
-    if let Err(failure) = state.sessions.save_session(session).await {
-        return problem(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "temporarily_unavailable",
-            Some(failure.reason),
-        );
-    }
-
     let body = Json(SessionResponse {
-        csrf_token,
-        expires_at: auth::expires_at(now).to_rfc3339_opts(SecondsFormat::Millis, true),
+        csrf_token: started.write_token,
+        expires_at: started
+            .expires_at
+            .to_rfc3339_opts(SecondsFormat::Millis, true),
     });
     let mut response = (StatusCode::OK, body).into_response();
     response
         .headers_mut()
-        .insert(header::SET_COOKIE, session_cookie(&token).parse().unwrap());
+        .insert(header::SET_COOKIE, started.cookie.parse().unwrap());
     response
         .headers_mut()
         .insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
     response
+}
+
+/// A session that was just started.
+pub struct StartedSession {
+    /// The cookie that carries the session.
+    pub cookie: String,
+    /// The token the operator sends with every write over the versioned API.
+    pub write_token: String,
+    /// The moment the session ends.
+    pub expires_at: chrono::DateTime<chrono::Utc>,
+}
+
+/// Starts a session for the operator.
+///
+/// The session token stays in the cookie and only its hash reaches the database, and the
+/// write token is only handed to the caller, so the database holds no usable credential.
+pub async fn start_session(
+    state: &ApiState,
+    operator_id: String,
+) -> Result<StartedSession, Response> {
+    let now = state.clock.now();
+    let token = auth::new_token();
+    let write_token = auth::new_token();
+    let expires_at = auth::expires_at(now);
+    let session = StoredSession {
+        id: uuid::Uuid::new_v4().to_string(),
+        operator_id,
+        token_hash: auth::hash_token(&token),
+        csrf_token_hash: auth::hash_token(&write_token),
+        created_at: now,
+        expires_at,
+        revoked_at: None,
+    };
+
+    if let Err(failure) = state.sessions.save_session(session).await {
+        return Err(problem(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "temporarily_unavailable",
+            Some(failure.reason),
+        ));
+    }
+
+    Ok(StartedSession {
+        cookie: session_cookie(&token),
+        write_token,
+        expires_at,
+    })
 }
 
 async fn sign_out(State(state): State<ApiState>, headers: HeaderMap, method: Method) -> Response {
@@ -675,6 +710,61 @@ pub async fn require_session(
     headers: &HeaderMap,
     method: &Method,
 ) -> Result<AdminSession, Response> {
+    let session = session_of(state, headers).await?;
+
+    if is_write(method) {
+        let presented = headers
+            .get(CSRF_HEADER)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_string);
+        let allowed = match presented {
+            Some(presented) => auth::matches_secret(&session.csrf_token_hash, &presented),
+            None => false,
+        };
+        if !allowed {
+            return Err(problem(
+                StatusCode::FORBIDDEN,
+                "forbidden",
+                Some("the write token does not belong to the session".to_string()),
+            ));
+        }
+    }
+
+    Ok(session)
+}
+
+/// Finds the session of a request and checks the token a form carries.
+///
+/// A form cannot carry a header, so the pages of the dashboard put the token of the
+/// session into a hidden field. The token is derived from the session token, so the
+/// server can render it into the page and still keep only hashes in the database.
+pub async fn require_form_session(
+    state: &ApiState,
+    headers: &HeaderMap,
+    method: &Method,
+    presented: Option<&str>,
+) -> Result<AdminSession, Response> {
+    let session = session_of(state, headers).await?;
+
+    if is_write(method) {
+        let allowed = match presented {
+            Some(presented) => auth::matches_form_token(&session.form_token, presented),
+            None => false,
+        };
+        if !allowed {
+            return Err(problem(
+                StatusCode::FORBIDDEN,
+                "forbidden",
+                Some("the form token does not belong to the session".to_string()),
+            ));
+        }
+    }
+
+    Ok(session)
+}
+
+/// Finds the session of a request, or the reason the request is refused.
+pub async fn session_of(state: &ApiState, headers: &HeaderMap) -> Result<AdminSession, Response> {
     let token = match cookie_value(headers, SESSION_COOKIE) {
         Some(token) => token,
         None => {
@@ -712,28 +802,11 @@ pub async fn require_session(
         ));
     }
 
-    if is_write(method) {
-        let presented = headers
-            .get(CSRF_HEADER)
-            .and_then(|value| value.to_str().ok())
-            .map(str::to_string);
-        let allowed = match presented {
-            Some(presented) => auth::matches_secret(&session.csrf_token_hash, &presented),
-            None => false,
-        };
-        if !allowed {
-            return Err(problem(
-                StatusCode::FORBIDDEN,
-                "forbidden",
-                Some("the write token does not belong to the session".to_string()),
-            ));
-        }
-    }
-
     Ok(AdminSession {
-        id: session.id,
+        id: session.id.clone(),
         operator_id: session.operator_id,
         csrf_token_hash: session.csrf_token_hash,
+        form_token: auth::form_token(&token, &session.id),
         expires_at: session.expires_at,
     })
 }
@@ -767,7 +840,7 @@ fn cookie_value(headers: &HeaderMap, name: &str) -> Option<String> {
 }
 
 /// The cookie that carries the session.
-fn session_cookie(token: &str) -> String {
+pub fn session_cookie(token: &str) -> String {
     format!(
         "{SESSION_COOKIE}={token}; HttpOnly; SameSite=Strict; Secure; Path=/; Max-Age={}",
         auth::SESSION_LIFETIME_HOURS * 3600
@@ -775,6 +848,6 @@ fn session_cookie(token: &str) -> String {
 }
 
 /// The cookie that ends the session.
-fn cleared_cookie() -> String {
+pub fn cleared_cookie() -> String {
     format!("{SESSION_COOKIE}=; HttpOnly; SameSite=Strict; Secure; Path=/; Max-Age=0")
 }

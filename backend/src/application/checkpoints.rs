@@ -24,19 +24,11 @@ pub fn domain_checkpoint(stored: &StoredCheckpoint) -> Result<Checkpoint, Storag
     let checkpoint_id = parse_checkpoint(&stored.checkpoint_id)?;
     let key = CheckpointKey::new(subject_id, stored.tracking_date, checkpoint_id);
 
-    let decided_at = stored.decisions.last().map(|decision| decision.decided_at);
-
     let mut candidates = Vec::with_capacity(stored.candidates.len());
-    let mut later = Vec::new();
     for candidate in &stored.candidates {
-        let domain_candidate = candidate_of(candidate)?;
-        if let Some(decided_at) = decided_at {
-            if candidate.recorded_at >= decided_at {
-                later.push(domain_candidate.clone());
-            }
-        }
-        candidates.push(domain_candidate);
+        candidates.push(candidate_of(candidate)?);
     }
+    let later = later_candidates(stored)?;
 
     let mut decisions = Vec::with_capacity(stored.decisions.len());
     for decision in &stored.decisions {
@@ -51,6 +43,24 @@ pub fn domain_checkpoint(stored: &StoredCheckpoint) -> Result<Checkpoint, Storag
         decisions,
         stored.discarded.clone(),
     ))
+}
+
+/// The candidates that arrived after the last decision.
+///
+/// A revision that was recorded at or after the moment of the last decision came after
+/// the reviewer looked at the checkpoint, so it can reopen the review.
+pub fn later_candidates(stored: &StoredCheckpoint) -> Result<Vec<Candidate>, StorageFailure> {
+    let Some(decided_at) = stored.decisions.last().map(|decision| decision.decided_at) else {
+        return Ok(Vec::new());
+    };
+
+    let mut later = Vec::new();
+    for candidate in &stored.candidates {
+        if candidate.recorded_at >= decided_at {
+            later.push(candidate_of(candidate)?);
+        }
+    }
+    Ok(later)
 }
 
 /// The outcome of a stored checkpoint, as the domain derives it.
