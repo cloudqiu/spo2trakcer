@@ -15,7 +15,8 @@ use spo2_tracker_domain::reconciliation::OutcomeStatus;
 use uuid::Uuid;
 
 use super::auth::hash_token;
-use super::ports::{IngestionStore, StorageFailure};
+use super::checkpoints;
+use super::ports::{IngestionStore, StorageFailure, StoredCheckpoint};
 
 /// The most revisions one batch may carry.
 pub const MAXIMUM_BATCH_SIZE: usize = 100;
@@ -90,7 +91,7 @@ pub struct CheckpointState {
 }
 
 /// What a batch left behind.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct IngestResult {
     /// One receipt per item of the batch, in the order of the batch.
     pub receipts: Vec<UploadReceipt>,
@@ -228,11 +229,25 @@ impl<S: IngestionStore> Ingestion<S> {
     }
 
     /// Writes the batch in one transaction and answers with one receipt per item.
+    ///
+    /// The state of the checkpoints follows from the facts the store holds, so the answer
+    /// of an upload agrees with the review of the same checkpoint.
     pub async fn ingest(&self, items: Vec<PreparedItem>) -> Result<IngestResult, IngestionError> {
-        self.store
+        let batch = self
+            .store
             .ingest(items)
             .await
-            .map_err(IngestionError::Storage)
+            .map_err(IngestionError::Storage)?;
+
+        let mut checkpoints = Vec::with_capacity(batch.checkpoints.len());
+        for stored in &batch.checkpoints {
+            checkpoints.push(checkpoint_state(stored)?);
+        }
+
+        Ok(IngestResult {
+            receipts: batch.receipts,
+            checkpoints,
+        })
     }
 }
 
@@ -249,6 +264,21 @@ impl std::fmt::Display for InvalidMeasurement {
 }
 
 impl std::error::Error for InvalidMeasurement {}
+
+/// The state of a checkpoint, as the domain derives it from the facts.
+fn checkpoint_state(stored: &StoredCheckpoint) -> Result<CheckpointState, IngestionError> {
+    let status = checkpoints::outcome_status(stored)
+        .map_err(|failure| IngestionError::Storage(StorageFailure::new(failure.reason)))?;
+
+    Ok(CheckpointState {
+        checkpoint_record_id: checkpoints::parse_uuid(&stored.checkpoint_record_id)
+            .map_err(|failure| IngestionError::Storage(StorageFailure::new(failure.reason)))?,
+        tracking_date: stored.tracking_date,
+        checkpoint_id: checkpoints::parse_checkpoint(&stored.checkpoint_id)
+            .map_err(|failure| IngestionError::Storage(StorageFailure::new(failure.reason)))?,
+        status,
+    })
+}
 
 /// Turns the values that arrived into a measurement of the domain.
 ///

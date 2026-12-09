@@ -7,7 +7,7 @@ use chrono::{DateTime, NaiveDate, Utc};
 
 use spo2_tracker_domain::measurement::Measurement;
 
-use super::ingestion::{IngestResult, PreparedItem};
+use super::ingestion::{PreparedItem, UploadReceipt};
 
 /// A future that can be kept behind a trait object.
 pub type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send + 'static>>;
@@ -144,7 +144,7 @@ pub trait IngestionStore: Send + Sync {
     ) -> BoxFuture<Result<Option<StoredDevice>, StorageFailure>>;
 
     /// Writes the prepared batch and answers with one receipt per item.
-    fn ingest(&self, items: Vec<PreparedItem>) -> BoxFuture<Result<IngestResult, StorageFailure>>;
+    fn ingest(&self, items: Vec<PreparedItem>) -> BoxFuture<Result<StoredBatch, StorageFailure>>;
 }
 
 impl<T> IngestionStore for std::sync::Arc<T>
@@ -158,7 +158,7 @@ where
         (**self).load_device_by_token(token_hash)
     }
 
-    fn ingest(&self, items: Vec<PreparedItem>) -> BoxFuture<Result<IngestResult, StorageFailure>> {
+    fn ingest(&self, items: Vec<PreparedItem>) -> BoxFuture<Result<StoredBatch, StorageFailure>> {
         (**self).ingest(items)
     }
 }
@@ -275,6 +275,15 @@ pub struct StoredDecision {
     pub measurement: Option<Measurement>,
     pub reviewed_version: u64,
     pub decided_at: DateTime<Utc>,
+}
+
+/// What a written batch left behind.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StoredBatch {
+    /// One receipt per item of the batch.
+    pub receipts: Vec<UploadReceipt>,
+    /// The checkpoints the batch touched, with the facts the store holds.
+    pub checkpoints: Vec<StoredCheckpoint>,
 }
 
 /// A checkpoint as the database holds it.

@@ -964,3 +964,66 @@ async fn a_replacement_survives_a_restart() {
     assert_eq!(view["outcome"]["source"], "manual");
     assert_eq!(view["decisions"].as_array().expect("a list").len(), 1);
 }
+
+#[tokio::test]
+async fn the_upload_and_the_review_answer_with_the_same_state() {
+    let (app, _) = harness().await;
+    let (cookie, token) = sign_in(&app).await;
+    let record_id = conflict(&app, &cookie, &token).await;
+
+    let (_, view) = checkpoint(&app, &cookie, &record_id).await;
+    let version = view["review_version"]
+        .as_str()
+        .expect("a version")
+        .to_string();
+
+    let (status, _) = decide(
+        &app,
+        &cookie,
+        &token,
+        &record_id,
+        &version,
+        serde_json::json!({ "action": "discard_all" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+
+    // The phone uploads again, and the answer agrees with the review of the checkpoint.
+    let upload_token = pair(&app, &cookie, &token, "Caregiver phone A").await;
+    let (status, answer) = upload(
+        &app,
+        &upload_token,
+        vec![serde_json::json!({
+            "reading_id": "30000000-0000-4000-8000-000000000009",
+            "revision": 1,
+            "tracking_date": TRACKING_DATE,
+            "checkpoint_id": "morning_quiet",
+            "measurement": {
+                "spo2_percent": 97.5,
+                "heart_rate_bpm": 67,
+                "measured_at": "2026-12-06T00:30:00Z",
+                "entered_time_zone": "Asia/Shanghai",
+                "entered_offset_minutes": 480
+            }
+        })],
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK);
+    let uploaded = answer["checkpoints"][0]["status"]
+        .as_str()
+        .expect("the state of the checkpoint")
+        .to_string();
+
+    let (status, view) = checkpoint(&app, &cookie, &record_id).await;
+    assert_eq!(status, StatusCode::OK);
+    let reviewed = view["outcome"]["status"]
+        .as_str()
+        .expect("the outcome of the checkpoint")
+        .to_string();
+
+    assert_eq!(
+        uploaded, reviewed,
+        "the upload and the review answer with the same state"
+    );
+}
