@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+        The activity of the app is an AppCompat activity, so the caregiver can choose the
+        language of the app. The window keeps the light theme the app had before.
+    -->
+    <style name="Theme.Spo2Tracker" parent="Theme.AppCompat.Light.NoActionBar" />
+</resources>

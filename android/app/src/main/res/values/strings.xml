@@ -97,4 +97,8 @@
     <string name="transfer_failed_refused">The backend refused the readings. They stay on this phone.</string>
     <string name="transfer_failed_credential">The credential of this phone is not valid any more. Pair with the backend again.</string>
     <string name="transfer_failed_malformed">The answer of the backend is not usable. The readings stay on this phone.</string>
+    <string name="language_title">Language</string>
+    <string name="language_system">Follow system</string>
+    <string name="language_english">English</string>
+    <string name="language_chinese">简体中文</string>
 </resources>

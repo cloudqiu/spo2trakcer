@@ -35,6 +35,10 @@ Each checkpoint has one reminder, off by default. Settings turns each one on or 
 
 Reminders use inexact daily alarms, so Android may delay or batch them to save battery. A prompt opens that checkpoint's editor for the current tracking day. The schedule is rebuilt after a reboot, a clock change, a time-zone change, and each app start. If notification permission is denied, reminders stay scheduled but stay silent.
 
+## Language
+
+The app speaks English and Simplified Chinese. Settings has a language section with "Follow system", "English" and "简体中文". The choice belongs to the phone, so it survives a restart, and the app and the reminders follow it. The checkpoints keep their ids in every language, so a reading means the same thing to the backend whichever language the caregiver reads.
+
 ## Pairing a phone
 
 The phone talks to the backend over the LAN, so it has to be paired with it first. The operator opens the dashboard, issues a pairing code and shows it as a QR code. The phone reads that code under "Pair with the backend" in Settings.

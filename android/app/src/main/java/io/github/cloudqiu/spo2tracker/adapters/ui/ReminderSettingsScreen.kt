@@ -42,7 +42,12 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.cloudqiu.spo2tracker.R
+import io.github.cloudqiu.spo2tracker.adapters.localization.AppLanguage
+import io.github.cloudqiu.spo2tracker.adapters.localization.applyLanguage
+import io.github.cloudqiu.spo2tracker.adapters.localization.contextForLanguage
+import io.github.cloudqiu.spo2tracker.adapters.localization.currentLanguage
 import io.github.cloudqiu.spo2tracker.adapters.notifications.canPostNotifications
+import io.github.cloudqiu.spo2tracker.adapters.notifications.refreshReminderChannel
 import io.github.cloudqiu.spo2tracker.domain.CheckpointId
 import io.github.cloudqiu.spo2tracker.domain.Reminder
 import java.time.LocalTime
@@ -57,6 +62,7 @@ internal fun ReminderSettingsRoute(
     refreshTransfer: () -> Unit = {},
 ) {
     val state by model.state.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     LifecycleResumeEffect(model) {
         model.refresh()
         refreshTransfer()
@@ -70,6 +76,11 @@ internal fun ReminderSettingsRoute(
         onPair,
         transfer,
         onUpload,
+        language = currentLanguage(),
+        onLanguage = { language ->
+            applyLanguage(language)
+            refreshReminderChannel(context.contextForLanguage(language))
+        },
     )
 }
 
@@ -82,6 +93,8 @@ internal fun ReminderSettingsScreen(
     onPair: () -> Unit = {},
     transfer: TransferState = TransferState(),
     onUpload: () -> Unit = {},
+    language: AppLanguage = AppLanguage.System,
+    onLanguage: (AppLanguage) -> Unit = {},
 ) {
     val context = LocalContext.current
     val locale = LocalConfiguration.current.locales[0]
@@ -164,6 +177,7 @@ internal fun ReminderSettingsScreen(
                 onClick = onPair,
                 modifier = Modifier.testTag("pair_with_backend"),
             ) { Text(stringResource(R.string.pair_with_backend)) }
+            LanguageSection(language, onLanguage)
         }
     }
 }

@@ -13,6 +13,7 @@ import android.os.Build
 import io.github.cloudqiu.spo2tracker.MainActivity
 import io.github.cloudqiu.spo2tracker.R
 import io.github.cloudqiu.spo2tracker.TrackerApplication
+import io.github.cloudqiu.spo2tracker.adapters.localization.localizedContext
 import io.github.cloudqiu.spo2tracker.adapters.ui.checkpointTitleRes
 import io.github.cloudqiu.spo2tracker.domain.CheckpointId
 import kotlinx.coroutines.CoroutineScope
@@ -56,13 +57,16 @@ class ReminderReceiver : BroadcastReceiver() {
 
     private fun post(context: Context, checkpoint: CheckpointId) {
         if (!canPostNotifications(context)) return
+        // The reminders are built outside of an activity, so the texts come
+        // from a context that knows the language the caregiver chose.
+        val texts = context.localizedContext()
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(
             NotificationChannel(
                 ReminderChannelId,
-                context.getString(R.string.reminder_channel_name),
+                texts.getString(R.string.reminder_channel_name),
                 NotificationManager.IMPORTANCE_DEFAULT,
-            ).apply { description = context.getString(R.string.reminder_channel_description) },
+            ).apply { description = texts.getString(R.string.reminder_channel_description) },
         )
         val open = PendingIntent.getActivity(
             context,
@@ -75,8 +79,8 @@ class ReminderReceiver : BroadcastReceiver() {
         )
         val notification = Notification.Builder(context, ReminderChannelId)
             .setSmallIcon(R.drawable.ic_reminder)
-            .setContentTitle(context.getString(R.string.reminder_notification_title, context.getString(checkpointTitleRes(checkpoint))))
-            .setContentText(context.getString(R.string.reminder_notification_body))
+            .setContentTitle(texts.getString(R.string.reminder_notification_title, texts.getString(checkpointTitleRes(checkpoint))))
+            .setContentText(texts.getString(R.string.reminder_notification_body))
             .setContentIntent(open)
             .setAutoCancel(true)
             .build()
@@ -89,6 +93,26 @@ class ReminderReceiver : BroadcastReceiver() {
                 .setAction(ReminderAction)
                 .putExtra(ReminderCheckpointExtra, checkpoint.code)
     }
+}
+
+/**
+ * Builds the channel of the reminders again in the language of the app.
+ *
+ * The phone keeps the name of a channel, so it has to be built again when the
+ * language of the app changes. The importance the caregiver chose is kept.
+ */
+internal fun refreshReminderChannel(context: Context) {
+    val manager = context.getSystemService(NotificationManager::class.java)
+    val importance = manager.getNotificationChannel(ReminderChannelId)?.importance
+        ?: NotificationManager.IMPORTANCE_DEFAULT
+    manager.deleteNotificationChannel(ReminderChannelId)
+    manager.createNotificationChannel(
+        NotificationChannel(
+            ReminderChannelId,
+            context.getString(R.string.reminder_channel_name),
+            importance,
+        ).apply { description = context.getString(R.string.reminder_channel_description) },
+    )
 }
 
 /** Rebuilds every pending schedule after a reboot or a clock or time-zone change. */
