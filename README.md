@@ -172,8 +172,8 @@ On a Linux host the container runs as the user `10001`, so the `data` directory 
 The port of the service has to be open for the phones on the network. On Windows the firewall of the system and the firewall of the virtual machine of Docker Desktop both block the traffic that comes from the network by default, so the port is opened with two commands in a PowerShell that runs as administrator:
 
 ```powershell
-New-NetFirewallRule -DisplayName 'SpO₂ tracker backend' -Direction Inbound -Action Allow -Protocol TCP -LocalPort 8443 -Profile Any
-New-NetFirewallHyperVRule -DisplayName 'SpO₂ tracker backend' -VMCreatorId '{40E0AC32-46A5-438A-A0B2-2B479E8F2E90}' -Direction Inbound -Action Allow -Protocol TCP -LocalPorts 8443
+New-NetFirewallRule -DisplayName 'SpO2 tracker backend' -Direction Inbound -Action Allow -Protocol TCP -LocalPort 8443 -Profile Any
+New-NetFirewallHyperVRule -DisplayName 'SpO2 tracker backend' -VMCreatorId '{40E0AC32-46A5-438A-A0B2-2B479E8F2E90}' -Direction Inbound -Action Allow -Protocol TCP -LocalPorts 8443
 ```
 
 The first command opens the port in the firewall of the system and the second one in the firewall of the virtual machine of the Windows Subsystem for Linux, which holds the published port. When the second command is refused, the whole virtual machine can be opened instead, which is wider than the port alone:
