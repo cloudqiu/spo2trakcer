@@ -4,3 +4,6 @@
 # The database of the service and the backups of it.
 data/
 backups/
+
+# The heap dumps of a build that ran out of memory.
+*.hprof

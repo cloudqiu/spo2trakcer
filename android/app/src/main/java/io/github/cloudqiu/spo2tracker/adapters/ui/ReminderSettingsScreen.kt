@@ -49,13 +49,13 @@ import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 
 @Composable
-internal fun ReminderSettingsRoute(model: ReminderSettingsViewModel) {
+internal fun ReminderSettingsRoute(model: ReminderSettingsViewModel, onPair: () -> Unit = {}) {
     val state by model.state.collectAsStateWithLifecycle()
     LifecycleResumeEffect(model) {
         model.refresh()
         onPauseOrDispose { }
     }
-    ReminderSettingsScreen(state, model::refresh, model::setEnabled, model::setTime)
+    ReminderSettingsScreen(state, model::refresh, model::setEnabled, model::setTime, onPair)
 }
 
 @Composable
@@ -64,6 +64,7 @@ internal fun ReminderSettingsScreen(
     retry: () -> Unit,
     setEnabled: (CheckpointId, Boolean) -> Unit,
     setTime: (CheckpointId, LocalTime) -> Unit,
+    onPair: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val locale = LocalConfiguration.current.locales[0]
@@ -131,6 +132,20 @@ internal fun ReminderSettingsScreen(
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
+            Text(
+                text = stringResource(R.string.pairing_title),
+                modifier = Modifier.semantics { heading() },
+                style = MaterialTheme.typography.titleMedium,
+            )
+            Text(
+                text = stringResource(R.string.pairing_settings_note),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall,
+            )
+            OutlinedButton(
+                onClick = onPair,
+                modifier = Modifier.testTag("pair_with_backend"),
+            ) { Text(stringResource(R.string.pair_with_backend)) }
         }
     }
 }

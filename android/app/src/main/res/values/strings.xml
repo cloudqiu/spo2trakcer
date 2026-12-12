@@ -69,4 +69,22 @@
     <string name="reminder_channel_description">Prompts to record a checkpoint reading</string>
     <string name="reminder_notification_title">%1$s reading</string>
     <string name="reminder_notification_body">Tap to log SpO₂ and heart rate.</string>
+    <string name="pairing_title">Pair with the backend</string>
+    <string name="pairing_settings_note">Scan the QR code of the dashboard to pair this phone. The readings wait on this phone until it is paired.</string>
+    <string name="pair_with_backend">Pair with the backend</string>
+    <string name="pairing_scan_hint">Point the camera at the QR code of the dashboard.</string>
+    <string name="pairing_permission_needed">The camera reads the QR code of the backend, so it needs the permission of this phone.</string>
+    <string name="pairing_allow_camera">Allow the camera</string>
+    <string name="pairing_claiming">Pairing with the backend…</string>
+    <string name="pairing_paired">Paired with %1$s</string>
+    <string name="pairing_scan_again">Scan another code</string>
+    <string name="pairing_device_label">Name of this phone</string>
+    <string name="pairing_back">Back</string>
+    <string name="pairing_failed_unsupported_version">This QR code comes from a newer version of the backend.</string>
+    <string name="pairing_failed_malformed">This QR code is not a pairing code.</string>
+    <string name="pairing_failed_expired">This QR code has expired. Ask the operator for a new one.</string>
+    <string name="pairing_failed_unavailable">This QR code was already used or has expired.</string>
+    <string name="pairing_failed_identity">This QR code belongs to another backend.</string>
+    <string name="pairing_failed_unreachable">The backend could not be reached. Check the network of this phone.</string>
+    <string name="pairing_failed_storage">The pairing could not be kept on this phone.</string>
 </resources>

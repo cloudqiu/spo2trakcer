@@ -47,6 +47,7 @@ import io.github.cloudqiu.spo2tracker.domain.CheckpointId
 import java.time.LocalDate
 
 private const val ReadingEditorRoutePattern = "reading/{checkpoint}/{date}"
+private const val PairingRoute = "pairing"
 
 private enum class Destination(@get:StringRes val title: Int, val icon: ImageVector) {
     TODAY(R.string.tab_today, TrackerIcons.today),
@@ -63,7 +64,8 @@ internal fun TrackerApp(
     reminderTarget: Pair<CheckpointId, LocalDate>? = null,
     onCheckpointOpened: () -> Unit = {},
     history: @Composable () -> Unit,
-    settings: @Composable () -> Unit = { TrackerHeader(stringResource(Destination.SETTINGS.title)) },
+    settings: @Composable (onPair: () -> Unit) -> Unit = { TrackerHeader(stringResource(Destination.SETTINGS.title)) },
+    pairing: @Composable (onBack: () -> Unit) -> Unit = { TrackerHeader(stringResource(R.string.pairing_title)) },
     editor: @Composable (CheckpointId, LocalDate, () -> Unit) -> Unit,
 ) {
     val navController = rememberNavController()
@@ -74,6 +76,7 @@ internal fun TrackerApp(
     val currentOpened by rememberUpdatedState(onCheckpointOpened)
     val currentHistory by rememberUpdatedState(history)
     val currentSettings by rememberUpdatedState(settings)
+    val currentPairing by rememberUpdatedState(pairing)
     val currentEditor by rememberUpdatedState(editor)
     MaterialTheme(colorScheme = if (isSystemInDarkTheme()) DarkColors else LightColors) {
         val colors = MaterialTheme.colorScheme
@@ -82,7 +85,9 @@ internal fun TrackerApp(
             containerColor = colors.background,
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             bottomBar = {
-                if (backStackEntry?.destination?.route != ReadingEditorRoutePattern) {
+                if (backStackEntry?.destination?.route != ReadingEditorRoutePattern &&
+                    backStackEntry?.destination?.route != PairingRoute
+                ) {
                     NavigationBar(containerColor = colors.surface, tonalElevation = 0.dp) {
                         Destination.entries.forEach { destination ->
                             NavigationBarItem(
@@ -136,7 +141,12 @@ internal fun TrackerApp(
                     currentHistory()
                 }
                 composable(Destination.SETTINGS.route) {
-                    currentSettings()
+                    currentSettings { navController.navigate(PairingRoute) { launchSingleTop = true } }
+                }
+                composable(PairingRoute) { entry ->
+                    currentPairing {
+                        if (navController.currentBackStackEntry == entry) navController.popBackStack()
+                    }
                 }
                 composable(ReadingEditorRoutePattern) { entry ->
                     val checkpointCode = entry.arguments?.getString("checkpoint")
@@ -152,7 +162,12 @@ internal fun TrackerApp(
 }
 
 @Composable
-internal fun TrackerHeader(title: String, date: String? = null, progress: String? = null) {
+internal fun TrackerHeader(
+    title: String,
+    date: String? = null,
+    progress: String? = null,
+    action: (@Composable () -> Unit)? = null,
+) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -162,6 +177,7 @@ internal fun TrackerHeader(title: String, date: String? = null, progress: String
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         val textColor = MaterialTheme.colorScheme.inverseOnSurface
+        action?.let { it() }
         date?.let { Text(it, color = textColor, style = MaterialTheme.typography.bodyMedium) }
         Text(
             text = title,

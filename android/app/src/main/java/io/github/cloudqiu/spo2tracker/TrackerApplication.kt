@@ -6,9 +6,12 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import io.github.cloudqiu.spo2tracker.adapters.notifications.AlarmReminderScheduler
+import io.github.cloudqiu.spo2tracker.adapters.pairing.EncryptedPairingRepository
+import io.github.cloudqiu.spo2tracker.adapters.pairing.OkHttpPairingClient
 import io.github.cloudqiu.spo2tracker.adapters.persistence.DataStoreReminderRepository
 import io.github.cloudqiu.spo2tracker.adapters.persistence.RoomReadingRepository
 import io.github.cloudqiu.spo2tracker.adapters.persistence.TrackerDatabase
+import io.github.cloudqiu.spo2tracker.application.PairingUseCases
 import io.github.cloudqiu.spo2tracker.application.ReadingClock
 import io.github.cloudqiu.spo2tracker.application.ReadingUseCases
 import io.github.cloudqiu.spo2tracker.application.ReminderUseCases
@@ -30,6 +33,10 @@ class TrackerApplication : Application() {
 
     internal val readings by lazy {
         ReadingUseCases(RoomReadingRepository(TrackerDatabase.open(this)), clock)
+    }
+
+    internal val pairing by lazy {
+        PairingUseCases(EncryptedPairingRepository(this), OkHttpPairingClient(), clock)
     }
 
     internal val reminders by lazy {

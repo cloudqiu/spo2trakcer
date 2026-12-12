@@ -1,6 +1,7 @@
 package io.github.cloudqiu.spo2tracker
 
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -15,6 +16,8 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import io.github.cloudqiu.spo2tracker.adapters.notifications.ReminderCheckpointExtra
 import io.github.cloudqiu.spo2tracker.adapters.ui.HistoryRoute
+import io.github.cloudqiu.spo2tracker.adapters.ui.PairingRoute
+import io.github.cloudqiu.spo2tracker.adapters.ui.PairingViewModel
 import io.github.cloudqiu.spo2tracker.adapters.ui.HistoryViewModel
 import io.github.cloudqiu.spo2tracker.adapters.ui.ReadingEditorRoute
 import io.github.cloudqiu.spo2tracker.adapters.ui.ReadingEditorViewModel
@@ -29,6 +32,11 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+    private companion object {
+        /** The longest label the backend accepts. */
+        const val MAX_DEVICE_LABEL_LENGTH = 80
+    }
+
     private val reminderTarget = mutableStateOf<Pair<CheckpointId, LocalDate>?>(null)
     private var pendingCheckpoint: CheckpointId? = null
     private var reminderJob: Job? = null
@@ -42,6 +50,12 @@ class MainActivity : ComponentActivity() {
         val tracker = application as TrackerApplication
         viewModelFactory {
             initializer { HistoryViewModel(tracker.readings, tracker.clock, tracker::localSubject) }
+        }
+    }
+    private val pairingModel by viewModels<PairingViewModel> {
+        val tracker = application as TrackerApplication
+        viewModelFactory {
+            initializer { PairingViewModel(tracker.pairing, deviceLabel()) }
         }
     }
     private val settingsModel by viewModels<ReminderSettingsViewModel> {
@@ -72,7 +86,8 @@ class MainActivity : ComponentActivity() {
                     pendingCheckpoint = null
                 },
                 history = { HistoryRoute(historyModel) },
-                settings = { ReminderSettingsRoute(settingsModel) },
+                settings = { onPair -> ReminderSettingsRoute(settingsModel, onPair) },
+                pairing = { onBack -> PairingRoute(pairingModel, onBack) },
             ) { checkpoint, date, close ->
                 val model = viewModel<ReadingEditorViewModel>(
                     factory = viewModelFactory {
@@ -96,6 +111,15 @@ class MainActivity : ComponentActivity() {
         super.onSaveInstanceState(outState)
         outState.putString(ReminderCheckpointExtra, pendingCheckpoint?.code)
     }
+
+    /** The name the backend knows this phone by. */
+    private fun deviceLabel(): String =
+        listOf(Build.MANUFACTURER, Build.MODEL)
+            .filter { it.isNotBlank() }
+            .distinct()
+            .joinToString(" ")
+            .ifEmpty { "Phone" }
+            .take(MAX_DEVICE_LABEL_LENGTH)
 
     private fun openReminder(code: String?) {
         val checkpoint = CheckpointId.entries.firstOrNull { it.code == code } ?: return

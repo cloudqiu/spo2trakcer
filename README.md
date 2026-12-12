@@ -35,6 +35,30 @@ Each checkpoint has one reminder, off by default. Settings turns each one on or 
 
 Reminders use inexact daily alarms, so Android may delay or batch them to save battery. A prompt opens that checkpoint's editor for the current tracking day. The schedule is rebuilt after a reboot, a clock change, a time-zone change, and each app start. If notification permission is denied, reminders stay scheduled but stay silent.
 
+## Pairing a phone
+
+The phone talks to the backend over the LAN, so it has to be paired with it first. The operator opens the dashboard, issues a pairing code and shows it as a QR code. The phone reads that code under "Pair with the backend" in Settings.
+
+The camera of the phone needs the permission to scan the code. The model of the scanner is part of the app, so a code is read without a download and without a connection to the internet.
+
+The code carries the address of the backend, the fingerprint of its key and the claim itself. The phone checks the fingerprint against the key of the certificate of the backend and refuses a code of another backend, because the readings of the subject would go to the wrong place. A new code of the same backend at another address is accepted: the phone keeps its device and the readings that wait for an upload and only takes the new address.
+
+The credential of the device is kept in the protected storage of the phone: every value is encrypted with a key of the keystore of the phone, so neither the credential nor the address lies in plain text on the disk.
+
+```powershell
+Set-Location android
+.\gradlew.bat testDebugUnitTest --tests "io.github.cloudqiu.spo2tracker.domain.PairingTest"
+.\gradlew.bat testDebugUnitTest --tests "io.github.cloudqiu.spo2tracker.application.PairingUseCasesTest"
+.\gradlew.bat testDebugUnitTest --tests "io.github.cloudqiu.spo2tracker.adapters.pairing.QrPayloadParserTest"
+```
+
+The storage of the credential needs the keystore of the phone, so it is checked on a device or an emulator:
+
+```powershell
+Set-Location android
+.\gradlew.bat connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=io.github.cloudqiu.spo2tracker.adapters.pairing.EncryptedPairingRepositoryTest
+```
+
 ## Backend build
 
 The backend is a Cargo workspace with the service in `backend/` and the domain crate in `backend/crates/domain/`. It needs a Rust toolchain (1.89 or newer) with `clippy` and `rustfmt`.
