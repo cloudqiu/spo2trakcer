@@ -8,6 +8,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
@@ -25,6 +26,7 @@ import io.github.cloudqiu.spo2tracker.adapters.ui.ReminderSettingsRoute
 import io.github.cloudqiu.spo2tracker.adapters.ui.ReminderSettingsViewModel
 import io.github.cloudqiu.spo2tracker.adapters.ui.TodayViewModel
 import io.github.cloudqiu.spo2tracker.adapters.ui.TrackerApp
+import io.github.cloudqiu.spo2tracker.adapters.ui.TransferViewModel
 import io.github.cloudqiu.spo2tracker.domain.CheckpointId
 import java.time.LocalDate
 import kotlinx.coroutines.CancellationException
@@ -58,6 +60,12 @@ class MainActivity : ComponentActivity() {
             initializer { PairingViewModel(tracker.pairing, deviceLabel()) }
         }
     }
+    private val transferModel by viewModels<TransferViewModel> {
+        val tracker = application as TrackerApplication
+        viewModelFactory {
+            initializer { TransferViewModel(tracker.uploads) }
+        }
+    }
     private val settingsModel by viewModels<ReminderSettingsViewModel> {
         val tracker = application as TrackerApplication
         viewModelFactory {
@@ -77,16 +85,28 @@ class MainActivity : ComponentActivity() {
 
         val tracker = application as TrackerApplication
         setContent {
+            val transfer by transferModel.state.collectAsStateWithLifecycle()
             TrackerApp(
                 today = todayModel.state.collectAsStateWithLifecycle().value,
                 refreshToday = todayModel::refresh,
+                transfer = transfer,
+                onUpload = transferModel::upload,
+                refreshTransfer = transferModel::refresh,
                 reminderTarget = reminderTarget.value,
                 onCheckpointOpened = {
                     reminderTarget.value = null
                     pendingCheckpoint = null
                 },
                 history = { HistoryRoute(historyModel) },
-                settings = { onPair -> ReminderSettingsRoute(settingsModel, onPair) },
+                settings = { onPair ->
+                    ReminderSettingsRoute(
+                        settingsModel,
+                        onPair,
+                        transfer,
+                        transferModel::upload,
+                        transferModel::refresh,
+                    )
+                },
                 pairing = { onBack -> PairingRoute(pairingModel, onBack) },
             ) { checkpoint, date, close ->
                 val model = viewModel<ReadingEditorViewModel>(

@@ -47,4 +47,29 @@ internal interface ReadingDao {
 
     @Insert
     suspend fun insertPendingUpload(upload: PendingUploadEntity)
+
+    @Query(
+        """
+        SELECT revisions.*
+        FROM pending_uploads AS pending
+        JOIN reading_revisions AS revisions
+          ON revisions.reading_id = pending.reading_id AND revisions.revision = pending.revision
+        ORDER BY pending.reading_id, pending.revision
+        """,
+    )
+    suspend fun pendingRevisions(): List<ReadingRevisionEntity>
+
+    @Query("DELETE FROM pending_uploads WHERE reading_id = :readingId AND revision = :revision")
+    suspend fun deletePendingUpload(readingId: String, revision: Int)
+
+    @Query("SELECT COUNT(DISTINCT reading_id) FROM pending_uploads")
+    suspend fun pendingReadingCount(): Int
+
+    @Query(
+        """
+        SELECT COUNT(DISTINCT reading_id) FROM reading_revisions
+        WHERE reading_id NOT IN (SELECT reading_id FROM pending_uploads)
+        """,
+    )
+    suspend fun uploadedReadingCount(): Int
 }

@@ -64,6 +64,9 @@ internal fun TrackerApp(
     reminderTarget: Pair<CheckpointId, LocalDate>? = null,
     onCheckpointOpened: () -> Unit = {},
     history: @Composable () -> Unit,
+    transfer: TransferState = TransferState(),
+    onUpload: () -> Unit = {},
+    refreshTransfer: () -> Unit = {},
     settings: @Composable (onPair: () -> Unit) -> Unit = { TrackerHeader(stringResource(Destination.SETTINGS.title)) },
     pairing: @Composable (onBack: () -> Unit) -> Unit = { TrackerHeader(stringResource(R.string.pairing_title)) },
     editor: @Composable (CheckpointId, LocalDate, () -> Unit) -> Unit,
@@ -75,6 +78,9 @@ internal fun TrackerApp(
     val currentReminderTarget by rememberUpdatedState(reminderTarget)
     val currentOpened by rememberUpdatedState(onCheckpointOpened)
     val currentHistory by rememberUpdatedState(history)
+    val currentTransfer by rememberUpdatedState(transfer)
+    val currentOnUpload by rememberUpdatedState(onUpload)
+    val currentRefreshTransfer by rememberUpdatedState(refreshTransfer)
     val currentSettings by rememberUpdatedState(settings)
     val currentPairing by rememberUpdatedState(pairing)
     val currentEditor by rememberUpdatedState(editor)
@@ -131,11 +137,12 @@ internal fun TrackerApp(
                 composable(Destination.TODAY.route) {
                     LifecycleResumeEffect(Unit) {
                         currentRefresh()
+                        currentRefreshTransfer()
                         onPauseOrDispose { }
                     }
-                    TodayScreen(currentToday, currentRefresh) { checkpoint, date ->
+                    TodayScreen(currentToday, currentRefresh, { checkpoint, date ->
                         navController.navigate("reading/${checkpoint.code}/$date") { launchSingleTop = true }
-                    }
+                    }, currentTransfer, currentOnUpload)
                 }
                 composable(Destination.HISTORY.route) {
                     currentHistory()

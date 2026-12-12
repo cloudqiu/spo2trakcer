@@ -39,10 +39,16 @@ import java.time.format.FormatStyle
 import java.time.LocalDate
 
 @Composable
-internal fun TodayScreen(state: TodayState, retry: () -> Unit, openReading: (CheckpointId, LocalDate) -> Unit) {
+internal fun TodayScreen(
+    state: TodayState,
+    retry: () -> Unit,
+    openReading: (CheckpointId, LocalDate) -> Unit,
+    transfer: TransferState = TransferState(),
+    onUpload: () -> Unit = {},
+) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         when (state) {
-            is TodayState.Ready -> DailyCheckpoints(state, openReading)
+            is TodayState.Ready -> DailyCheckpoints(state, openReading, transfer, onUpload)
             TodayState.Loading -> {
                 TrackerHeader(stringResource(R.string.tab_today))
                 Row(
@@ -66,7 +72,12 @@ internal fun TodayScreen(state: TodayState, retry: () -> Unit, openReading: (Che
 }
 
 @Composable
-private fun DailyCheckpoints(state: TodayState.Ready, openReading: (CheckpointId, LocalDate) -> Unit) {
+private fun DailyCheckpoints(
+    state: TodayState.Ready,
+    openReading: (CheckpointId, LocalDate) -> Unit,
+    transfer: TransferState,
+    onUpload: () -> Unit,
+) {
     val locale = LocalConfiguration.current.locales[0]
     val date = DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL).withLocale(locale).format(state.trackingDate)
     val logged = state.readings.size
@@ -81,6 +92,7 @@ private fun DailyCheckpoints(state: TodayState.Ready, openReading: (CheckpointId
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(9.dp),
     ) {
+        TransferSection(transfer, onUpload)
         CheckpointId.entries.forEach { checkpoint ->
             CheckpointRow(checkpoint, state.readings[checkpoint], highlighted = checkpoint == next) {
                 openReading(checkpoint, state.trackingDate)

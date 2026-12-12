@@ -9,12 +9,15 @@ import io.github.cloudqiu.spo2tracker.adapters.notifications.AlarmReminderSchedu
 import io.github.cloudqiu.spo2tracker.adapters.pairing.EncryptedPairingRepository
 import io.github.cloudqiu.spo2tracker.adapters.pairing.OkHttpPairingClient
 import io.github.cloudqiu.spo2tracker.adapters.persistence.DataStoreReminderRepository
+import io.github.cloudqiu.spo2tracker.adapters.persistence.RoomPendingUploadRepository
 import io.github.cloudqiu.spo2tracker.adapters.persistence.RoomReadingRepository
 import io.github.cloudqiu.spo2tracker.adapters.persistence.TrackerDatabase
+import io.github.cloudqiu.spo2tracker.adapters.upload.OkHttpReadingUploadClient
 import io.github.cloudqiu.spo2tracker.application.PairingUseCases
 import io.github.cloudqiu.spo2tracker.application.ReadingClock
 import io.github.cloudqiu.spo2tracker.application.ReadingUseCases
 import io.github.cloudqiu.spo2tracker.application.ReminderUseCases
+import io.github.cloudqiu.spo2tracker.application.UploadUseCases
 import io.github.cloudqiu.spo2tracker.domain.Subject
 import java.time.Instant
 import java.time.ZoneId
@@ -31,12 +34,24 @@ private val trackingTimeZone = stringPreferencesKey("tracking_time_zone")
 class TrackerApplication : Application() {
     internal val clock = ReadingClock(Instant::now)
 
+    private val database by lazy { TrackerDatabase.open(this) }
+
+    private val pairingRepository by lazy { EncryptedPairingRepository(this) }
+
     internal val readings by lazy {
-        ReadingUseCases(RoomReadingRepository(TrackerDatabase.open(this)), clock)
+        ReadingUseCases(RoomReadingRepository(database), clock)
     }
 
     internal val pairing by lazy {
-        PairingUseCases(EncryptedPairingRepository(this), OkHttpPairingClient(), clock)
+        PairingUseCases(pairingRepository, OkHttpPairingClient(), clock)
+    }
+
+    internal val uploads by lazy {
+        UploadUseCases(
+            RoomPendingUploadRepository(database),
+            pairingRepository,
+            OkHttpReadingUploadClient(),
+        )
     }
 
     internal val reminders by lazy {

@@ -59,6 +59,25 @@ Set-Location android
 .\gradlew.bat connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=io.github.cloudqiu.spo2tracker.adapters.pairing.EncryptedPairingRepositoryTest
 ```
 
+## Sending the readings
+
+The readings wait on the phone until they are sent to the backend. Today and Settings show how many readings wait and how many the backend has taken, and a button sends them.
+
+The phone sends the readings that wait in batches, with the credential it got when it paired. The backend answers one receipt per revision, and the phone forgets only the revisions the backend has taken. A refused revision and a revision the backend does not mention stay on the phone. A transfer that does not happen — no network, a backend that is down — changes nothing, so the next try sends the same readings with the same ids and the backend recognises them as the ones it already has.
+
+```powershell
+Set-Location android
+.\gradlew.bat testDebugUnitTest --tests "io.github.cloudqiu.spo2tracker.application.UploadUseCasesTest"
+.\gradlew.bat testDebugUnitTest --tests "io.github.cloudqiu.spo2tracker.adapters.upload.UploadPayloadTest"
+```
+
+The outbox of the phone lives in its own database, so it is checked on a device or an emulator:
+
+```powershell
+Set-Location android
+.\gradlew.bat connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=io.github.cloudqiu.spo2tracker.adapters.persistence.PendingUploadRepositoryTest
+```
+
 ## Backend build
 
 The backend is a Cargo workspace with the service in `backend/` and the domain crate in `backend/crates/domain/`. It needs a Rust toolchain (1.89 or newer) with `clippy` and `rustfmt`.
