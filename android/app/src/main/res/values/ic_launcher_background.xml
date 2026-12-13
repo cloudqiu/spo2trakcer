@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+        The background of the icon of the app is the primary colour of the app, so
+        the icon of the launcher and the app itself speak the same language.
+    -->
+    <color name="ic_launcher_background">#295843</color>
+</resources>
