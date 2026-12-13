@@ -1,8 +1,38 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.androidx.room)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.ksp)
+}
+
+// The key that signs a release build.
+//
+// The key never comes with the repository. Its settings are read from
+// android/keystore.properties when that file is there, and from the
+// environment otherwise, so a clone of the repository builds everywhere. A
+// build without them stays unsigned and says so.
+val signingSettings = Properties()
+val signingFile = rootProject.file("keystore.properties")
+if (signingFile.exists()) {
+    signingFile.inputStream().use { stream -> signingSettings.load(stream) }
+}
+
+// The value of a setting of the key, from the file or from the environment.
+fun signingSetting(name: String): String? =
+    (signingSettings.getProperty(name) ?: System.getenv(name))?.takeIf { it.isNotBlank() }
+
+// The settings of the key, when every one of them is at hand.
+val releaseKey = listOf(
+    "SPO2_KEYSTORE_PATH",
+    "SPO2_KEYSTORE_PASSWORD",
+    "SPO2_KEY_ALIAS",
+    "SPO2_KEY_PASSWORD",
+).mapNotNull { name -> signingSetting(name)?.let { name to it } }.toMap().takeIf { it.size == 4 }
+
+if (signingSetting("SPO2_KEYSTORE_PATH") != null && releaseKey == null) {
+    logger.warn("The settings of the signing key are incomplete, so the release build stays unsigned.")
 }
 
 android {
@@ -21,6 +51,26 @@ android {
 
     buildFeatures {
         compose = true
+    }
+
+    signingConfigs {
+        // The release build is signed only when the key is at hand. Without
+        // it the build stays unsigned, which is what a clone of the
+        // repository does.
+        if (releaseKey != null) {
+            create("release") {
+                storeFile = rootProject.file(releaseKey.getValue("SPO2_KEYSTORE_PATH"))
+                storePassword = releaseKey.getValue("SPO2_KEYSTORE_PASSWORD")
+                keyAlias = releaseKey.getValue("SPO2_KEY_ALIAS")
+                keyPassword = releaseKey.getValue("SPO2_KEY_PASSWORD")
+            }
+        }
+    }
+
+    buildTypes {
+        getByName("release") {
+            signingConfig = signingConfigs.findByName("release")
+        }
     }
 
     compileOptions {

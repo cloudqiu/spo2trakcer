@@ -29,6 +29,32 @@ The wrapper pins Gradle 9.1.0 and verifies its distribution checksum. The debug 
 
 With an Android device or emulator connected, run `.\gradlew.bat connectedDebugAndroidTest` from `android/` to exercise Room against Android's SQLite. Room exports its versioned schema to `android/app/schemas/`. Commit schema snapshots with database changes.
 
+### Release build
+
+A release build is signed with the key of the person who owns the app, and the key never comes with the repository. Create one once, keep it outside the repository, and tell the build where it is:
+
+```powershell
+keytool -genkeypair -v -keystore $env:USERPROFILE\spo2-release.jks -alias spo2 -keyalg RSA -keysize 4096 -validity 10000
+```
+
+Copy `android/keystore.properties.example` to `android/keystore.properties` and fill in the values, or set the same names in the environment:
+
+```properties
+SPO2_KEYSTORE_PATH=C:\Users\<you>\spo2-release.jks
+SPO2_KEYSTORE_PASSWORD=the password of the key store
+SPO2_KEY_ALIAS=spo2
+SPO2_KEY_PASSWORD=the password of the key
+```
+
+The settings file and every key are ignored by the repository. Then:
+
+```powershell
+Set-Location android
+.\gradlew.bat assembleRelease
+```
+
+The signed APK is written to `android/app/build/outputs/apk/release/app-release.apk`. Without the settings of the key the build still works and stays unsigned (`app-release-unsigned.apk`), so a clone of the repository builds everywhere.
+
 ## Reminders
 
 Each checkpoint has one reminder, off by default. Settings turns each one on or off independently and sets its time in the subject's tracking time zone. Changing a reminder replaces its previous schedule.
