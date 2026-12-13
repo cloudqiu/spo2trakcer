@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -67,7 +68,10 @@ internal fun BackfillScreen(
 ) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         TrackerHeader(title = stringResource(R.string.backfill_title)) {
-            TextButton(onClick = onBack) { Text(stringResource(R.string.backfill_back)) }
+            TextButton(
+                onClick = onBack,
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.inverseOnSurface),
+            ) { Text(stringResource(R.string.backfill_back)) }
         }
         Column(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
