@@ -9,47 +9,45 @@
 {% endif %}
 
 <section aria-labelledby="checkpoint-heading">
-  <h2 id="checkpoint-heading">{{ checkpoint_label }} on {{ tracking_date }}</h2>
+  <h2 id="checkpoint-heading">{{ words.text.checkpoint_heading(checkpoint_label, tracking_date) }}</h2>
   <dl class="facts">
     <div>
-      <dt>Tracking date</dt>
+      <dt>{{ words.text.tracking_date }}</dt>
       <dd>{{ tracking_date }}</dd>
     </div>
     <div>
-      <dt>Checkpoint</dt>
+      <dt>{{ words.text.checkpoint }}</dt>
       <dd>{{ checkpoint_label }} ({{ checkpoint_id }})</dd>
     </div>
     <div>
-      <dt>State</dt>
+      <dt>{{ words.text.state }}</dt>
       <dd>{{ status_label }}</dd>
     </div>
     <div>
-      <dt>Review version</dt>
+      <dt>{{ words.text.review_version }}</dt>
       <dd>{{ review_version }}</dd>
     </div>
     {% if !source_label.is_empty() %}
     <div>
-      <dt>Source</dt>
+      <dt>{{ words.text.source }}</dt>
       <dd>{{ source_label }}</dd>
     </div>
     {% endif %}
   </dl>
   {% if has_accepted %}
   <p class="accepted">
-    The accepted reading is {{ accepted_spo2 }} and {{ accepted_heart_rate }} at {{ accepted_measured_at }}.
+    {{ words.text.accepted_reading(accepted_spo2, accepted_heart_rate, accepted_measured_at) }}
   </p>
   {% endif %}
 </section>
 
 <section aria-labelledby="versions-heading">
-  <h2 id="versions-heading">The versions of this checkpoint</h2>
+  <h2 id="versions-heading">{{ words.text.versions_heading }}</h2>
   <p>
-    Every version of the same piece of data stands side by side: one column per version and
-    one row per field. The fields the versions disagree on are marked, and a version whose
-    value stands out is marked as well.
+    {{ words.text.versions_note }}
   </p>
   {% if versions.is_empty() %}
-  <p class="empty">No reading arrived for this checkpoint.</p>
+  <p class="empty">{{ words.text.no_reading_arrived }}</p>
   {% else %}
   <form method="post" action="/dashboard/review/{{ record_id }}/decide" class="compare-form">
     <input type="hidden" name="csrf_token" value="{{ form_token }}" />
@@ -57,24 +55,24 @@
     <input type="hidden" name="action" value="keep_candidate" />
     <div class="table-scroll">
     <table class="listing compare">
-      <caption>The versions of {{ checkpoint_label }} on {{ tracking_date }}, side by side</caption>
+      <caption>{{ words.text.comparison_caption(checkpoint_label, tracking_date) }}</caption>
       <thead>
         <tr>
-          <th scope="col">The field</th>
+          <th scope="col">{{ words.text.the_field }}</th>
           {% for version in versions %}
           <th scope="col" class="version">
-            <span class="version-number">Version {{ version.number }}</span>
+            <span class="version-number">{{ words.text.version_number(version.number) }}</span>
             <span class="version-source">{{ version.source_label }}</span>
             {% if version.kept %}
-            <span class="badge">kept</span>
+            <span class="badge">{{ words.text.kept }}</span>
             {% endif %}
             {% if version.arrived_later %}
-            <span class="note">arrived after the last decision</span>
+            <span class="note">{{ words.text.arrived_later }}</span>
             {% endif %}
             {% if needs_review %}
             <label class="pick">
-              <input type="radio" name="candidate_id" value="{{ version.candidate_id }}" aria-label="Keep this version of {{ version.source_label }}"{% if version.kept %} checked{% endif %} required />
-              <span>Keep this version</span>
+              <input type="radio" name="candidate_id" value="{{ version.candidate_id }}" aria-label="{{ words.text.keep_version_of(version.source_label) }}"{% if version.kept %} checked{% endif %} required />
+              <span>{{ words.text.keep_this_version }}</span>
             </label>
             {% endif %}
           </th>
@@ -87,7 +85,7 @@
           <th scope="row">
             {{ field.label }}
             {% if field.disagrees %}
-            <span class="note">the versions disagree</span>
+            <span class="note">{{ words.text.versions_disagree }}</span>
             {% endif %}
           </th>
           {% for cell in field.cells %}
@@ -105,10 +103,9 @@
     </div>
     {% if needs_review %}
     <p class="pick-hint">
-      Pick the version that is right and keep it. It becomes the reading of the checkpoint,
-      and the other versions stay in the history.
+      {{ words.text.pick_hint }}
     </p>
-    <button type="submit">Keep the chosen version</button>
+    <button type="submit">{{ words.text.keep_chosen }}</button>
     {% endif %}
   </form>
   {% endif %}
@@ -116,42 +113,42 @@
 
 {% if needs_review %}
 <section aria-labelledby="actions-heading">
-  <h2 id="actions-heading">The other decisions</h2>
+  <h2 id="actions-heading">{{ words.text.other_decisions }}</h2>
 
-  <h3>Enter a replacement</h3>
+  <h3>{{ words.text.enter_replacement }}</h3>
   <form method="post" action="/dashboard/review/{{ record_id }}/decide" class="stacked-form">
     <input type="hidden" name="csrf_token" value="{{ form_token }}" />
     <input type="hidden" name="expected_review_version" value="{{ review_version }}" />
     <input type="hidden" name="action" value="enter_replacement" />
     <p>
-      <label for="spo2_percent">SpO₂ in percent</label>
+      <label for="spo2_percent">{{ words.text.spo2_in_percent }}</label>
       <input type="number" id="spo2_percent" name="spo2_percent" min="50" max="100" step="0.1" required />
     </p>
     <p>
-      <label for="heart_rate_bpm">Heart rate in beats per minute</label>
+      <label for="heart_rate_bpm">{{ words.text.heart_rate_in_bpm }}</label>
       <input type="number" id="heart_rate_bpm" name="heart_rate_bpm" min="1" max="250" step="1" required />
     </p>
     <p>
-      <label for="measured_at">Measured at, in the time zone below</label>
+      <label for="measured_at">{{ words.text.measured_at_label }}</label>
       <input type="datetime-local" id="measured_at" name="measured_at" value="{{ default_local }}" required />
     </p>
     <p>
-      <label for="entered_time_zone">Time zone of the measurement</label>
+      <label for="entered_time_zone">{{ words.text.zone_of_measurement }}</label>
       <input type="text" id="entered_time_zone" name="entered_time_zone" value="{{ zone }}" required />
     </p>
-    <button type="submit">Enter the replacement</button>
+    <button type="submit">{{ words.text.enter_the_replacement }}</button>
   </form>
 
-  <h3>Discard the readings</h3>
-  <p>The readings stay visible in the history and the checkpoint becomes a gap.</p>
-  <p><a class="button-link" href="/dashboard/review/{{ record_id }}/discard">Look at the discard before doing it</a></p>
+  <h3>{{ words.text.discard_readings }}</h3>
+  <p>{{ words.text.discard_note }}</p>
+  <p><a class="button-link" href="/dashboard/review/{{ record_id }}/discard">{{ words.text.see_discard }}</a></p>
 </section>
 {% endif %}
 
 <section aria-labelledby="history-heading">
-  <h2 id="history-heading">History</h2>
+  <h2 id="history-heading">{{ words.text.history }}</h2>
   {% if decisions.is_empty() %}
-  <p class="empty">No decision was made yet.</p>
+  <p class="empty">{{ words.text.no_decision_yet }}</p>
   {% else %}
   <ol class="decisions">
     {% for decision in decisions %}
@@ -164,15 +161,15 @@
   {% endif %}
 
   {% if !discarded.is_empty() %}
-  <h3>The discarded readings</h3>
+  <h3>{{ words.text.discarded_readings }}</h3>
   <div class="table-scroll">
   <table class="listing">
-    <caption>The readings that were discarded; they stay visible in the history</caption>
+    <caption>{{ words.text.discarded_caption }}</caption>
     <thead>
       <tr>
-        <th scope="col">SpO₂</th>
-        <th scope="col">Heart rate</th>
-        <th scope="col">Measured at</th>
+        <th scope="col">{{ words.text.saturation }}</th>
+        <th scope="col">{{ words.text.heart_rate }}</th>
+        <th scope="col">{{ words.text.measured_at }}</th>
       </tr>
     </thead>
     <tbody>

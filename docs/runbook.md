@@ -254,7 +254,7 @@ so it survives a restart, and the app and the reminders follow it.
 
 | What changes with the language | What does not change |
 | --- | --- |
-| The texts of the app, of the settings and of the reminders. | The ids of the checkpoints: `morning_quiet`, `lunchtime`, `movement`, `sleep_time`. |
+| The texts of the app, of the settings, of the reminders and of the dashboard. | The ids of the checkpoints: `morning_quiet`, `lunchtime`, `movement`, `sleep_time`. |
 | The dates and the times of the readings. | The readings themselves and the way they are sent. |
 | The names the languages give themselves. | The pairing and the credential of the phone. |
 
@@ -262,6 +262,12 @@ A caregiver may read in one language and the other in another language: the
 backend stores the readings and not the language they were entered in, so a
 reading means the same thing to the reviewer whichever language it was
 recorded in.
+
+The dashboard speaks the same two languages, and it chooses for itself: its
+header carries a switch with "Follow the browser", "English" and "简体中文".
+Without a choice the pages follow the `Accept-Language` header of the browser,
+and a choice is remembered in a cookie of the dashboard, so it touches neither
+the app nor the readings.
 
 ## What was not checked here
 

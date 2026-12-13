@@ -7,14 +7,14 @@
 {% endif %}
 <form method="post" action="/dashboard/sign-in" class="stacked-form">
   <p>
-    <label for="username">Operator name</label>
+    <label for="username">{{ words.text.operator_name }}</label>
     <input type="text" id="username" name="username" value="{{ username }}" autocomplete="username" required autofocus />
   </p>
   <p>
-    <label for="password">Password</label>
+    <label for="password">{{ words.text.password }}</label>
     <input type="password" id="password" name="password" autocomplete="current-password" required />
   </p>
-  <button type="submit">Sign in</button>
+  <button type="submit">{{ words.text.sign_in }}</button>
 </form>
 </div>
 {% endblock %}

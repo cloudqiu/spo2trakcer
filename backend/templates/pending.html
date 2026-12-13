@@ -6,31 +6,31 @@
 {% endif %}
 
 <section aria-labelledby="pending-heading">
-  <h2 id="pending-heading">The checkpoints that wait</h2>
+  <h2 id="pending-heading">{{ words.text.pending_heading }}</h2>
   <form class="range-form" method="get" action="/dashboard/review">
   <span class="field">
-    <label for="from">From</label>
+    <label for="from">{{ words.text.from }}</label>
     <input type="date" id="from" name="from" value="{{ from }}" />
   </span>
   <span class="field">
-    <label for="through">Through</label>
+    <label for="through">{{ words.text.through }}</label>
     <input type="date" id="through" name="through" value="{{ through }}" />
   </span>
-  <button type="submit">Show the range</button>
+  <button type="submit">{{ words.text.show_range }}</button>
 </form>
 
 {% if conflicts.is_empty() %}
-<p class="empty">No checkpoint waits for a decision between {{ from }} and {{ through }}.</p>
+<p class="empty">{{ words.text.no_pending(from, through) }}</p>
 {% else %}
 <div class="table-scroll">
 <table class="listing">
-  <caption>{{ count }} checkpoint(s) wait for a decision</caption>
+  <caption>{{ words.text.pending_caption(count) }}</caption>
   <thead>
     <tr>
-      <th scope="col">Tracking date</th>
-      <th scope="col">Checkpoint</th>
-      <th scope="col">The versions that wait</th>
-      <th scope="col">Review</th>
+      <th scope="col">{{ words.text.tracking_date }}</th>
+      <th scope="col">{{ words.text.checkpoint }}</th>
+      <th scope="col">{{ words.text.versions_waiting }}</th>
+      <th scope="col">{{ words.text.review }}</th>
     </tr>
   </thead>
   <tbody>
@@ -48,7 +48,7 @@
           {% endfor %}
         </ul>
       </td>
-      <td><a href="/dashboard/review/{{ conflict.record_id }}">Open the review</a></td>
+      <td><a href="/dashboard/review/{{ conflict.record_id }}">{{ words.text.open_review }}</a></td>
     </tr>
     {% endfor %}
   </tbody>

@@ -22,6 +22,7 @@ use serde::Deserialize;
 use uuid::Uuid;
 
 use crate::adapters::http::admin::{self, AdminSession};
+use crate::adapters::http::text::{self, Text, Words};
 use crate::adapters::http::{pairing_failure, problem, ApiState};
 use crate::application::auth;
 use crate::application::ingestion::MeasurementRequest;
@@ -74,6 +75,7 @@ pub fn router(state: ApiState) -> Router {
         )
         .route("/trends", get(trends_page))
         .route("/pairing", get(pairing_page))
+        .route("/language", get(language_switch))
         .route("/dashboard.css", get(stylesheet))
         .route("/chart.umd.js", get(chart_bundle))
         .route("/qrcode.js", get(qrcode_bundle))
@@ -140,6 +142,12 @@ pub struct ResultQuery {
     pub result: Option<String>,
 }
 
+/// The language the operator chooses on a page.
+#[derive(Deserialize)]
+pub struct LanguageQuery {
+    pub to: Option<String>,
+}
+
 /// The range and the checkpoint the trends show.
 #[derive(Deserialize)]
 pub struct TrendQuery {
@@ -152,7 +160,8 @@ pub struct TrendQuery {
 #[derive(Template)]
 #[template(path = "sign_in.html")]
 struct SignInPage {
-    title: &'static str,
+    title: String,
+    words: Words,
     signed_in: bool,
     operator: String,
     form_token: String,
@@ -164,7 +173,8 @@ struct SignInPage {
 #[derive(Template)]
 #[template(path = "pending.html")]
 struct PendingPage {
-    title: &'static str,
+    title: String,
+    words: Words,
     signed_in: bool,
     operator: String,
     form_token: String,
@@ -195,7 +205,8 @@ struct PendingVersion {
 #[derive(Template)]
 #[template(path = "checkpoint.html")]
 struct CheckpointPage {
-    title: &'static str,
+    title: String,
+    words: Words,
     signed_in: bool,
     operator: String,
     form_token: String,
@@ -277,7 +288,8 @@ struct ReadingRow {
 #[derive(Template)]
 #[template(path = "discard.html")]
 struct DiscardPage {
-    title: &'static str,
+    title: String,
+    words: Words,
     signed_in: bool,
     operator: String,
     form_token: String,
@@ -295,18 +307,35 @@ struct DiscardPage {
 #[derive(Template)]
 #[template(path = "error.html")]
 struct ErrorPage {
-    title: &'static str,
+    title: String,
+    words: Words,
     signed_in: bool,
     operator: String,
     form_token: String,
     message: String,
 }
 
+/// The time zone the subject is tracked in, and the local time it shows now.
+///
+/// The two travel together: the form of a replacement asks for a local time, and it is in
+/// the time zone the subject is tracked in.
+struct SubjectMoment {
+    zone: String,
+    local_now: String,
+}
+
+/// The days a page covers.
+struct DayRange {
+    from: NaiveDate,
+    through: NaiveDate,
+}
+
 /// The page that pairs a phone with the backend.
 #[derive(Template)]
 #[template(path = "pairing.html")]
 struct PairingPage {
-    title: &'static str,
+    title: String,
+    words: Words,
     signed_in: bool,
     operator: String,
     form_token: String,
@@ -321,7 +350,8 @@ struct PairingPage {
 #[derive(Template)]
 #[template(path = "trends.html")]
 struct TrendsPage {
-    title: &'static str,
+    title: String,
+    words: Words,
     signed_in: bool,
     operator: String,
     form_token: String,
@@ -367,22 +397,26 @@ async fn sign_in_page(State(state): State<ApiState>, headers: HeaderMap) -> Resp
     if admin::session_of(&state, &headers).await.is_ok() {
         return redirect(StatusCode::SEE_OTHER, "/dashboard/review");
     }
-    html(sign_in_model(String::new(), String::new()))
+    let words = text::of(&headers);
+    html(sign_in_model(&words, String::new(), String::new()))
 }
 
 /// Signs the operator in.
 async fn sign_in(
     State(state): State<ApiState>,
+    headers: HeaderMap,
     form: Result<Form<SignInForm>, FormRejection>,
 ) -> Response {
+    let words = text::of(&headers);
     let form = match form {
         Ok(Form(form)) => form,
         Err(_) => {
             return html_status(
                 StatusCode::BAD_REQUEST,
                 &sign_in_model(
+                    &words,
                     String::new(),
-                    "The sign-in form is not readable.".to_string(),
+                    words.text.sign_in_form_unreadable.to_string(),
                 ),
             )
         }
@@ -392,8 +426,9 @@ async fn sign_in(
         return html_status(
             StatusCode::SERVICE_UNAVAILABLE,
             &sign_in_model(
+                &words,
                 form.username.clone(),
-                "The dashboard has no operator credential.".to_string(),
+                words.text.dashboard_closed.to_string(),
             ),
         );
     }
@@ -408,8 +443,9 @@ async fn sign_in(
             return html_status(
                 StatusCode::UNAUTHORIZED,
                 &sign_in_model(
+                    &words,
                     form.username.clone(),
-                    "The operator is unknown.".to_string(),
+                    words.text.operator_unknown.to_string(),
                 ),
             )
         }
@@ -425,7 +461,11 @@ async fn sign_in(
     if !auth::verify_password(&operator.password_hash, &form.password) {
         return html_status(
             StatusCode::UNAUTHORIZED,
-            &sign_in_model(form.username.clone(), "The password is wrong.".to_string()),
+            &sign_in_model(
+                &words,
+                form.username.clone(),
+                words.text.password_wrong.to_string(),
+            ),
         );
     }
 
@@ -451,9 +491,10 @@ async fn sign_out(
     method: Method,
     form: Result<Form<SignOutForm>, FormRejection>,
 ) -> Response {
+    let words = text::of(&headers);
     let form = match form {
         Ok(Form(form)) => form,
-        Err(_) => return error_page(StatusCode::BAD_REQUEST, "The form is not readable."),
+        Err(_) => return error_page(&words, StatusCode::BAD_REQUEST, words.text.form_unreadable),
     };
 
     let session = match admin::require_form_session(
@@ -507,6 +548,7 @@ async fn pending(
         Err(refusal) => return refusal,
     };
 
+    let words = text::of(&headers);
     let today = state.clock.now().date_naive();
     let mut from = today - Duration::days(DEFAULT_RANGE_DAYS);
     let mut through = today;
@@ -516,13 +558,13 @@ async fn pending(
         if let Some(value) = range.from {
             match NaiveDate::parse_from_str(&value, "%Y-%m-%d") {
                 Ok(date) => from = date,
-                Err(_) => feedback = format!("The start date {value} is not a date."),
+                Err(_) => feedback = words.text.start_date_not_a_date(&value),
             }
         }
         if let Some(value) = range.through {
             match NaiveDate::parse_from_str(&value, "%Y-%m-%d") {
                 Ok(date) => through = date,
-                Err(_) => feedback = format!("The end date {value} is not a date."),
+                Err(_) => feedback = words.text.end_date_not_a_date(&value),
             }
         }
     }
@@ -531,7 +573,7 @@ async fn pending(
     let conflicts = match review.list_conflicts(from, through).await {
         Ok(conflicts) => conflicts,
         Err(ReviewError::InvalidRequest(detail)) => {
-            feedback = format!("The range is not usable: {detail}");
+            feedback = words.text.range_not_usable(&detail);
             Vec::new()
         }
         Err(failure) => return review_failure(failure),
@@ -542,17 +584,16 @@ async fn pending(
         .map(|conflict| PendingRow {
             record_id: conflict.checkpoint_record_id.to_string(),
             tracking_date: conflict.tracking_date.to_string(),
-            checkpoint_label: checkpoint_label(conflict.checkpoint_id),
+            checkpoint_label: checkpoint_label(words.text, conflict.checkpoint_id),
             versions: conflict
                 .versions
                 .iter()
                 .map(|version| PendingVersion {
                     source_label: version.device_label.clone(),
-                    spo2: format!("{} %", version.measurement.spo2().percent()),
-                    heart_rate: format!(
-                        "{} bpm",
-                        version.measurement.heart_rate().beats_per_minute()
-                    ),
+                    spo2: words.text.percent(version.measurement.spo2().percent()),
+                    heart_rate: words
+                        .text
+                        .beats(version.measurement.heart_rate().beats_per_minute()),
                 })
                 .collect(),
         })
@@ -560,7 +601,8 @@ async fn pending(
 
     let operator = operator_label(&state, &session).await;
     let model = PendingPage {
-        title: "Pending reviews",
+        title: words.text.title_pending.to_string(),
+        words,
         signed_in: true,
         operator,
         form_token: session.form_token.clone(),
@@ -580,6 +622,7 @@ async fn checkpoint_page(
     headers: HeaderMap,
     query: Result<Query<ResultQuery>, QueryRejection>,
 ) -> Response {
+    let words = text::of(&headers);
     let session = match admin::session_of(&state, &headers).await {
         Ok(session) => session,
         Err(refusal) if refusal.status() == StatusCode::UNAUTHORIZED => {
@@ -590,15 +633,24 @@ async fn checkpoint_page(
 
     let id = match Uuid::parse_str(&record_id) {
         Ok(id) => id,
-        Err(_) => return error_page(StatusCode::NOT_FOUND, "The checkpoint is unknown."),
+        Err(_) => return error_page(&words, StatusCode::NOT_FOUND, words.text.checkpoint_unknown),
     };
 
     let result = match query {
-        Ok(Query(query)) => result_message(query.result.as_deref()),
+        Ok(Query(query)) => result_message(words.text, query.result.as_deref()),
         Err(_) => String::new(),
     };
 
-    render_checkpoint(&state, &session, id, result, String::new(), StatusCode::OK).await
+    render_checkpoint(
+        &state,
+        &session,
+        &words,
+        id,
+        result,
+        String::new(),
+        StatusCode::OK,
+    )
+    .await
 }
 
 /// Records the decision of the operator.
@@ -609,12 +661,14 @@ async fn decide(
     method: Method,
     form: Result<Form<DecisionForm>, FormRejection>,
 ) -> Response {
+    let words = text::of(&headers);
     let form = match form {
         Ok(Form(form)) => form,
         Err(_) => {
             return error_page(
+                &words,
                 StatusCode::BAD_REQUEST,
-                "The form of the decision is not readable.",
+                words.text.decision_form_unreadable,
             )
         }
     };
@@ -636,7 +690,7 @@ async fn decide(
 
     let id = match Uuid::parse_str(&record_id) {
         Ok(id) => id,
-        Err(_) => return error_page(StatusCode::NOT_FOUND, "The checkpoint is unknown."),
+        Err(_) => return error_page(&words, StatusCode::NOT_FOUND, words.text.checkpoint_unknown),
     };
 
     let version = match parse_version_token(&form.expected_review_version) {
@@ -645,21 +699,23 @@ async fn decide(
             return render_checkpoint(
                 &state,
                 &session,
+                &words,
                 id,
                 String::new(),
-                "The review version of the page is not known. Load the page again.".to_string(),
+                words.text.review_version_unknown.to_string(),
                 StatusCode::BAD_REQUEST,
             )
             .await
         }
     };
 
-    let selection = match selection_of(&form) {
+    let selection = match selection_of(&form, words.text) {
         Ok(selection) => selection,
         Err(detail) => {
             return render_checkpoint(
                 &state,
                 &session,
+                &words,
                 id,
                 String::new(),
                 detail,
@@ -669,7 +725,7 @@ async fn decide(
         }
     };
 
-    let reviewer = match reviewer_of(&state, &session).await {
+    let reviewer = match reviewer_of(&state, &session, &words).await {
         Ok(reviewer) => reviewer,
         Err(refusal) => return refusal,
     };
@@ -687,8 +743,17 @@ async fn decide(
             ),
         ),
         Err(failure) => {
-            let (status, feedback) = review_feedback(failure);
-            render_checkpoint(&state, &session, id, String::new(), feedback, status).await
+            let (status, feedback) = review_feedback(failure, words.text);
+            render_checkpoint(
+                &state,
+                &session,
+                &words,
+                id,
+                String::new(),
+                feedback,
+                status,
+            )
+            .await
         }
     }
 }
@@ -699,6 +764,7 @@ async fn discard_page(
     Path(record_id): Path<String>,
     headers: HeaderMap,
 ) -> Response {
+    let words = text::of(&headers);
     let session = match admin::session_of(&state, &headers).await {
         Ok(session) => session,
         Err(refusal) if refusal.status() == StatusCode::UNAUTHORIZED => {
@@ -709,10 +775,10 @@ async fn discard_page(
 
     let id = match Uuid::parse_str(&record_id) {
         Ok(id) => id,
-        Err(_) => return error_page(StatusCode::NOT_FOUND, "The checkpoint is unknown."),
+        Err(_) => return error_page(&words, StatusCode::NOT_FOUND, words.text.checkpoint_unknown),
     };
 
-    render_discard(&state, &session, id, String::new(), StatusCode::OK).await
+    render_discard(&state, &session, &words, id, String::new(), StatusCode::OK).await
 }
 
 /// Discards the readings of a checkpoint.
@@ -723,12 +789,14 @@ async fn discard(
     method: Method,
     form: Result<Form<DiscardForm>, FormRejection>,
 ) -> Response {
+    let words = text::of(&headers);
     let form = match form {
         Ok(Form(form)) => form,
         Err(_) => {
             return error_page(
+                &words,
                 StatusCode::BAD_REQUEST,
-                "The form of the discard is not readable.",
+                words.text.discard_form_unreadable,
             )
         }
     };
@@ -750,7 +818,7 @@ async fn discard(
 
     let id = match Uuid::parse_str(&record_id) {
         Ok(id) => id,
-        Err(_) => return error_page(StatusCode::NOT_FOUND, "The checkpoint is unknown."),
+        Err(_) => return error_page(&words, StatusCode::NOT_FOUND, words.text.checkpoint_unknown),
     };
 
     let version = match parse_version_token(&form.expected_review_version) {
@@ -759,15 +827,16 @@ async fn discard(
             return render_discard(
                 &state,
                 &session,
+                &words,
                 id,
-                "The review version of the page is not known. Load the page again.".to_string(),
+                words.text.review_version_unknown.to_string(),
                 StatusCode::BAD_REQUEST,
             )
             .await
         }
     };
 
-    let reviewer = match reviewer_of(&state, &session).await {
+    let reviewer = match reviewer_of(&state, &session, &words).await {
         Ok(reviewer) => reviewer,
         Err(refusal) => return refusal,
     };
@@ -788,8 +857,8 @@ async fn discard(
             &format!("/dashboard/review/{record_id}?result=discarded"),
         ),
         Err(failure) => {
-            let (status, feedback) = review_feedback(failure);
-            render_discard(&state, &session, id, feedback, status).await
+            let (status, feedback) = review_feedback(failure, words.text);
+            render_discard(&state, &session, &words, id, feedback, status).await
         }
     }
 }
@@ -816,6 +885,7 @@ async fn trends_page(
     headers: HeaderMap,
     query: Result<Query<TrendQuery>, QueryRejection>,
 ) -> Response {
+    let words = text::of(&headers);
     let session = match admin::session_of(&state, &headers).await {
         Ok(session) => session,
         Err(refusal) if refusal.status() == StatusCode::UNAUTHORIZED => {
@@ -834,33 +904,32 @@ async fn trends_page(
         if let Some(value) = range.from {
             match NaiveDate::parse_from_str(&value, "%Y-%m-%d") {
                 Ok(date) => from = date,
-                Err(_) => feedback = format!("The start date {value} is not a date."),
+                Err(_) => feedback = words.text.start_date_not_a_date(&value),
             }
         }
         if let Some(value) = range.through {
             match NaiveDate::parse_from_str(&value, "%Y-%m-%d") {
                 Ok(date) => through = date,
-                Err(_) => feedback = format!("The end date {value} is not a date."),
+                Err(_) => feedback = words.text.end_date_not_a_date(&value),
             }
         }
         if let Some(value) = range.checkpoint {
             if value != ALL_CHECKPOINTS {
                 match CheckpointId::from_code(&value) {
                     Some(id) => checkpoint = Some(id),
-                    None => feedback = format!("The checkpoint {value} is not known."),
+                    None => feedback = words.text.checkpoint_not_known(&value),
                 }
             }
         }
     }
 
     if through < from {
-        feedback = "The range ended before it started, so the last days are shown.".to_string();
+        feedback = words.text.range_reversed.to_string();
         from = today - Duration::days(DEFAULT_TREND_DAYS);
         through = today;
     }
     if (through - from).num_days() >= MAXIMUM_RANGE_DAYS {
-        feedback =
-            format!("The range is limited to {MAXIMUM_RANGE_DAYS} days, so it was shortened.");
+        feedback = words.text.range_shortened(MAXIMUM_RANGE_DAYS);
         through = from + Duration::days(MAXIMUM_RANGE_DAYS - 1);
     }
 
@@ -868,7 +937,7 @@ async fn trends_page(
     let points = match trends.query(from, through, checkpoint).await {
         Ok(points) => points,
         Err(TrendError::InvalidRequest(detail)) => {
-            feedback = format!("The range is not usable: {detail}");
+            feedback = words.text.range_not_usable(&detail);
             Vec::new()
         }
         Err(TrendError::Storage(failure)) => {
@@ -881,8 +950,9 @@ async fn trends_page(
     };
 
     let operator = operator_label(&state, &session).await;
+    let range = DayRange { from, through };
     let model = trends_model(
-        &points, from, through, checkpoint, &session, operator, feedback,
+        &points, range, checkpoint, &session, &words, operator, feedback,
     );
     html(model)
 }
@@ -892,6 +962,7 @@ async fn trends_page(
 /// The code is short-lived and can be used once, so the page issues a fresh one
 /// every time it is opened.
 async fn pairing_page(State(state): State<ApiState>, headers: HeaderMap) -> Response {
+    let words = text::of(&headers);
     let session = match admin::session_of(&state, &headers).await {
         Ok(session) => session,
         Err(refusal) if refusal.status() == StatusCode::UNAUTHORIZED => {
@@ -926,7 +997,8 @@ async fn pairing_page(State(state): State<ApiState>, headers: HeaderMap) -> Resp
 
     let operator = operator_label(&state, &session).await;
     let model = PairingPage {
-        title: "Pair a phone",
+        title: words.text.title_pairing.to_string(),
+        words,
         signed_in: true,
         operator,
         form_token: session.form_token.clone(),
@@ -967,13 +1039,14 @@ async fn chart_bundle() -> Response {
 /// The model of the page with the trends.
 fn trends_model(
     points: &[TrendPoint],
-    from: NaiveDate,
-    through: NaiveDate,
+    range: DayRange,
     checkpoint: Option<CheckpointId>,
     session: &AdminSession,
+    words: &Words,
     operator: String,
     feedback: String,
 ) -> TrendsPage {
+    let DayRange { from, through } = range;
     let slots: Vec<CheckpointId> = match checkpoint {
         Some(checkpoint) => vec![checkpoint],
         None => CheckpointId::ALL.to_vec(),
@@ -983,7 +1056,7 @@ fn trends_model(
     let mut series: Vec<TrendSeries> = slots
         .iter()
         .map(|slot| TrendSeries {
-            label: checkpoint_label(*slot).to_string(),
+            label: checkpoint_label(words.text, *slot).to_string(),
             spo2: vec![None; days],
             heart_rate: vec![None; days],
             unresolved: Vec::new(),
@@ -1009,10 +1082,10 @@ fn trends_model(
             series[slot].unresolved.push(day);
         }
 
-        let (spo2, heart_rate, measured_at, source, status) = describe(&point.outcome);
+        let (spo2, heart_rate, measured_at, source, status) = describe(words.text, &point.outcome);
         rows.push(TrendRow {
             tracking_date: point.tracking_date.to_string(),
-            checkpoint_label: checkpoint_label(point.checkpoint_id).to_string(),
+            checkpoint_label: checkpoint_label(words.text, point.checkpoint_id).to_string(),
             spo2,
             heart_rate,
             measured_at,
@@ -1034,18 +1107,19 @@ fn trends_model(
 
     let checkpoint_options = std::iter::once(CheckpointOption {
         code: ALL_CHECKPOINTS.to_string(),
-        label: "Every checkpoint".to_string(),
+        label: words.text.every_checkpoint.to_string(),
         selected: checkpoint.is_none(),
     })
     .chain(slots.iter().map(|slot| CheckpointOption {
         code: slot.code().to_string(),
-        label: checkpoint_label(*slot).to_string(),
+        label: checkpoint_label(words.text, *slot).to_string(),
         selected: checkpoint == Some(*slot),
     }))
     .collect();
 
     TrendsPage {
-        title: "Trends",
+        title: words.text.title_trends.to_string(),
+        words: *words,
         signed_in: true,
         operator,
         form_token: session.form_token.clone(),
@@ -1059,41 +1133,41 @@ fn trends_model(
 }
 
 /// The values of one outcome, in words.
-fn describe(outcome: &CheckpointOutcome) -> (String, String, String, String, String) {
+fn describe(text: &Text, outcome: &CheckpointOutcome) -> (String, String, String, String, String) {
     match outcome {
         CheckpointOutcome::Accepted(accepted) => {
             let measurement = accepted.measurement();
             (
-                format!("{} %", measurement.spo2().percent()),
-                format!("{} bpm", measurement.heart_rate().beats_per_minute()),
+                text.percent(measurement.spo2().percent()),
+                text.beats(measurement.heart_rate().beats_per_minute()),
                 format_measurement(*measurement),
                 match accepted.source() {
-                    AcceptedSource::Device => "A reading of a phone".to_string(),
-                    AcceptedSource::Manual => "Entered by the operator".to_string(),
+                    AcceptedSource::Device => text.source_of_phone.to_string(),
+                    AcceptedSource::Manual => text.source_manual.to_string(),
                 },
-                "Accepted".to_string(),
+                text.outcome_accepted.to_string(),
             )
         }
         CheckpointOutcome::NeedsReview => (
             "—".to_string(),
             "—".to_string(),
             "—".to_string(),
-            "A phone".to_string(),
-            "Waiting for a decision".to_string(),
+            text.source_phone_short.to_string(),
+            text.outcome_waiting.to_string(),
         ),
         CheckpointOutcome::Discarded => (
             "—".to_string(),
             "—".to_string(),
             "—".to_string(),
-            "A phone".to_string(),
-            "Discarded".to_string(),
+            text.source_phone_short.to_string(),
+            text.outcome_discarded.to_string(),
         ),
         CheckpointOutcome::Missing => (
             "—".to_string(),
             "—".to_string(),
             "—".to_string(),
             "—".to_string(),
-            "No reading".to_string(),
+            text.outcome_missing.to_string(),
         ),
     }
 }
@@ -1125,17 +1199,16 @@ fn chart_data(series: &[TrendSeries], labels: &[String], dates: &[String]) -> St
 }
 
 /// The page of a path that has no page.
-async fn unknown_page() -> Response {
-    error_page(
-        StatusCode::NOT_FOUND,
-        "This page of the dashboard is not known.",
-    )
+async fn unknown_page(headers: HeaderMap) -> Response {
+    let words = text::of(&headers);
+    error_page(&words, StatusCode::NOT_FOUND, words.text.page_unknown)
 }
 
 /// Renders the page of a checkpoint.
 async fn render_checkpoint(
     state: &ApiState,
     session: &AdminSession,
+    words: &Words,
     id: Uuid,
     result: String,
     feedback: String,
@@ -1145,23 +1218,18 @@ async fn render_checkpoint(
     let view = match review.load_checkpoint(id).await {
         Ok(view) => view,
         Err(ReviewError::NotFound) => {
-            return error_page(StatusCode::NOT_FOUND, "The checkpoint is unknown.")
+            return error_page(words, StatusCode::NOT_FOUND, words.text.checkpoint_unknown)
         }
         Err(failure) => return review_failure(failure),
     };
 
     let operator = operator_label(state, session).await;
     let zone = subject_zone(state).await;
-    let default_local = local_now(state, &zone);
-    let model = checkpoint_model(
-        &view,
-        session,
-        operator,
+    let moment = SubjectMoment {
+        local_now: local_now(state, &zone),
         zone,
-        default_local,
-        result,
-        feedback,
-    );
+    };
+    let model = checkpoint_model(&view, session, words, operator, moment, result, feedback);
     html_status(status, &model)
 }
 
@@ -1169,6 +1237,7 @@ async fn render_checkpoint(
 async fn render_discard(
     state: &ApiState,
     session: &AdminSession,
+    words: &Words,
     id: Uuid,
     feedback: String,
     status: StatusCode,
@@ -1177,24 +1246,29 @@ async fn render_discard(
     let view = match review.load_checkpoint(id).await {
         Ok(view) => view,
         Err(ReviewError::NotFound) => {
-            return error_page(StatusCode::NOT_FOUND, "The checkpoint is unknown.")
+            return error_page(words, StatusCode::NOT_FOUND, words.text.checkpoint_unknown)
         }
         Err(failure) => return review_failure(failure),
     };
 
     let operator = operator_label(state, session).await;
     let model = DiscardPage {
-        title: "Discard the readings",
+        title: words.text.title_discard.to_string(),
+        words: *words,
         signed_in: true,
         operator,
         form_token: session.form_token.clone(),
         record_id: view.checkpoint_record_id.to_string(),
         tracking_date: view.tracking_date.to_string(),
         checkpoint_id: view.checkpoint_id.code(),
-        checkpoint_label: checkpoint_label(view.checkpoint_id),
+        checkpoint_label: checkpoint_label(words.text, view.checkpoint_id),
         review_version: view.review_version.clone(),
         candidate_count: view.candidates.len(),
-        candidates: view.candidates.iter().map(candidate_row).collect(),
+        candidates: view
+            .candidates
+            .iter()
+            .map(|candidate| candidate_row(words.text, candidate))
+            .collect(),
         feedback,
     };
     html_status(status, &model)
@@ -1204,15 +1278,15 @@ async fn render_discard(
 fn checkpoint_model(
     view: &CheckpointView,
     session: &AdminSession,
+    words: &Words,
     operator: String,
-    zone: String,
-    default_local: String,
+    moment: SubjectMoment,
     result: String,
     feedback: String,
 ) -> CheckpointPage {
     let kept = kept_candidate(view);
     let versions = versions(view, kept);
-    let fields = comparison(view);
+    let fields = comparison(words.text, view);
 
     let decisions = view
         .decisions
@@ -1220,37 +1294,38 @@ fn checkpoint_model(
         .map(|decision| DecisionRow {
             decided_at: format_moment(decision.decided_at),
             reviewer_label: decision.reviewer_label.clone(),
-            action_label: action_label(decision),
-            details: decision_details(decision, view),
+            action_label: action_label(words.text, decision),
+            details: decision_details(words.text, decision, view),
             reviewed_version: decision.reviewed_version.clone(),
         })
         .collect();
 
     CheckpointPage {
-        title: "Review a checkpoint",
+        title: words.text.title_checkpoint.to_string(),
+        words: *words,
         signed_in: true,
         operator,
         form_token: session.form_token.clone(),
         record_id: view.checkpoint_record_id.to_string(),
         tracking_date: view.tracking_date.to_string(),
         checkpoint_id: view.checkpoint_id.code(),
-        checkpoint_label: checkpoint_label(view.checkpoint_id),
+        checkpoint_label: checkpoint_label(words.text, view.checkpoint_id),
         review_version: view.review_version.clone(),
-        status_label: status_label(view.outcome.status),
+        status_label: status_label(words.text, view.outcome.status),
         needs_review: view.outcome.status == OutcomeStatus::NeedsReview,
-        source_label: source_label(view.outcome.source),
+        source_label: source_label(words.text, view.outcome.source),
         has_accepted: view.outcome.measurement.is_some(),
         accepted_spo2: view
             .outcome
             .measurement
             .as_ref()
-            .map(|reading| format!("{} %", reading.spo2().percent()))
+            .map(|reading| words.text.percent(reading.spo2().percent()))
             .unwrap_or_default(),
         accepted_heart_rate: view
             .outcome
             .measurement
             .as_ref()
-            .map(|reading| format!("{} bpm", reading.heart_rate().beats_per_minute()))
+            .map(|reading| words.text.beats(reading.heart_rate().beats_per_minute()))
             .unwrap_or_default(),
         accepted_measured_at: view
             .outcome
@@ -1261,9 +1336,13 @@ fn checkpoint_model(
         versions,
         fields,
         decisions,
-        discarded: view.discarded.iter().map(reading_row).collect(),
-        zone,
-        default_local,
+        discarded: view
+            .discarded
+            .iter()
+            .map(|measurement| reading_row(words.text, measurement))
+            .collect(),
+        zone: moment.zone,
+        default_local: moment.local_now,
         result,
         feedback,
     }
@@ -1292,35 +1371,32 @@ fn versions(view: &CheckpointView, kept: Option<Uuid>) -> Vec<VersionColumn> {
 /// The rows are the fields of one piece of data and the columns are its versions, so
 /// the versions of that piece of data stand side by side. The fields the versions
 /// disagree on are marked, and a version whose value stands out is marked as well.
-fn comparison(view: &CheckpointView) -> Vec<CompareField> {
+fn comparison(text: &Text, view: &CheckpointView) -> Vec<CompareField> {
     vec![
         compare_field(
-            "Saturation",
+            text.field_saturation,
             Some(ReadingField::Saturation),
             view,
             |candidate| {
                 (
-                    format!("{} %", candidate.measurement.spo2().percent()),
+                    text.percent(candidate.measurement.spo2().percent()),
                     String::new(),
                 )
             },
         ),
         compare_field(
-            "Heart rate",
+            text.field_heart_rate,
             Some(ReadingField::HeartRate),
             view,
             |candidate| {
                 (
-                    format!(
-                        "{} bpm",
-                        candidate.measurement.heart_rate().beats_per_minute()
-                    ),
+                    text.beats(candidate.measurement.heart_rate().beats_per_minute()),
                     String::new(),
                 )
             },
         ),
         compare_field(
-            "Measured at",
+            text.field_measured_at,
             Some(ReadingField::Instant),
             view,
             |candidate| {
@@ -1330,10 +1406,10 @@ fn comparison(view: &CheckpointView) -> Vec<CompareField> {
                 )
             },
         ),
-        compare_field("Received at", None, view, |candidate| {
+        compare_field(text.field_received_at, None, view, |candidate| {
             (format_moment(candidate.recorded_at), String::new())
         }),
-        compare_field("Revision", None, view, |candidate| {
+        compare_field(text.field_revision, None, view, |candidate| {
             (candidate.revision.to_string(), String::new())
         }),
     ]
@@ -1344,7 +1420,7 @@ fn compare_field(
     label: &'static str,
     field: Option<ReadingField>,
     view: &CheckpointView,
-    value: fn(&CandidateView) -> (String, String),
+    value: impl Fn(&CandidateView) -> (String, String),
 ) -> CompareField {
     let disagrees = field
         .map(|field| view.disagreements.contains(&field))
@@ -1373,23 +1449,20 @@ fn compare_field(
 }
 
 /// The model of one reading of a checkpoint.
-fn candidate_row(candidate: &CandidateView) -> CandidateRow {
+fn candidate_row(text: &Text, candidate: &CandidateView) -> CandidateRow {
     CandidateRow {
         source_label: candidate.device_label.clone(),
-        spo2: format!("{} %", candidate.measurement.spo2().percent()),
-        heart_rate: format!(
-            "{} bpm",
-            candidate.measurement.heart_rate().beats_per_minute()
-        ),
+        spo2: text.percent(candidate.measurement.spo2().percent()),
+        heart_rate: text.beats(candidate.measurement.heart_rate().beats_per_minute()),
         measured_at: format_measurement(candidate.measurement),
     }
 }
 
 /// The model of one measurement of the history.
-fn reading_row(measurement: &Measurement) -> ReadingRow {
+fn reading_row(text: &Text, measurement: &Measurement) -> ReadingRow {
     ReadingRow {
-        spo2: format!("{} %", measurement.spo2().percent()),
-        heart_rate: format!("{} bpm", measurement.heart_rate().beats_per_minute()),
+        spo2: text.percent(measurement.spo2().percent()),
+        heart_rate: text.beats(measurement.heart_rate().beats_per_minute()),
         measured_at: format_measurement(*measurement),
     }
 }
@@ -1406,16 +1479,17 @@ fn kept_candidate(view: &CheckpointView) -> Option<Uuid> {
 }
 
 /// The name of the action a decision made.
-fn action_label(decision: &crate::application::review::DecisionView) -> &'static str {
+fn action_label(text: &Text, decision: &crate::application::review::DecisionView) -> &'static str {
     match decision.selection {
-        SelectionView::KeepCandidate { .. } => "Kept one reading",
-        SelectionView::DiscardAll => "Discarded every reading",
-        SelectionView::EnterReplacement { .. } => "Entered a replacement",
+        SelectionView::KeepCandidate { .. } => text.action_kept_one,
+        SelectionView::DiscardAll => text.action_discarded_all,
+        SelectionView::EnterReplacement { .. } => text.action_replacement,
     }
 }
 
 /// What a decision did, in words.
 fn decision_details(
+    text: &Text,
     decision: &crate::application::review::DecisionView,
     view: &CheckpointView,
 ) -> String {
@@ -1425,54 +1499,49 @@ fn decision_details(
             .iter()
             .find(|candidate| candidate.candidate_id == *candidate_id)
         {
-            Some(candidate) => format!(
-                "Kept the reading of {} ({} and {} at {}).",
-                candidate.device_label,
-                candidate.measurement.spo2().percent(),
-                candidate.measurement.heart_rate().beats_per_minute(),
-                format_measurement(candidate.measurement)
+            Some(candidate) => text.decision_kept(
+                &candidate.device_label,
+                &text.percent(candidate.measurement.spo2().percent()),
+                &text.beats(candidate.measurement.heart_rate().beats_per_minute()),
+                &format_measurement(candidate.measurement),
             ),
-            None => "Kept one reading.".to_string(),
+            None => text.decision_kept_short.to_string(),
         },
-        SelectionView::DiscardAll => format!(
-            "Discarded {} reading(s); the checkpoint became a gap.",
-            view.candidates.len()
-        ),
-        SelectionView::EnterReplacement { measurement } => format!(
-            "Entered {} and {} at {} by hand.",
-            measurement.spo2().percent(),
-            measurement.heart_rate().beats_per_minute(),
-            format_measurement(*measurement)
+        SelectionView::DiscardAll => text.decision_discarded(view.candidates.len()),
+        SelectionView::EnterReplacement { measurement } => text.decision_entered(
+            &text.percent(measurement.spo2().percent()),
+            &text.beats(measurement.heart_rate().beats_per_minute()),
+            &format_measurement(*measurement),
         ),
     }
 }
 
 /// The name of the state of a checkpoint.
-fn status_label(status: OutcomeStatus) -> &'static str {
+fn status_label(text: &Text, status: OutcomeStatus) -> &'static str {
     match status {
-        OutcomeStatus::Missing => "Missing",
-        OutcomeStatus::Accepted => "Accepted",
-        OutcomeStatus::NeedsReview => "Waiting for a decision",
-        OutcomeStatus::Discarded => "Discarded, the checkpoint is a gap",
+        OutcomeStatus::Missing => text.status_missing,
+        OutcomeStatus::Accepted => text.status_accepted,
+        OutcomeStatus::NeedsReview => text.status_needs_review,
+        OutcomeStatus::Discarded => text.status_discarded,
     }
 }
 
 /// The name of the source of an accepted reading.
-fn source_label(source: Option<AcceptedSource>) -> String {
+fn source_label(text: &Text, source: Option<AcceptedSource>) -> String {
     match source {
-        Some(AcceptedSource::Device) => "A reading of a phone".to_string(),
-        Some(AcceptedSource::Manual) => "Entered by the operator".to_string(),
+        Some(AcceptedSource::Device) => text.source_of_phone.to_string(),
+        Some(AcceptedSource::Manual) => text.source_manual.to_string(),
         None => String::new(),
     }
 }
 
 /// The name of a checkpoint of a tracking day.
-fn checkpoint_label(checkpoint_id: CheckpointId) -> &'static str {
+fn checkpoint_label(text: &Text, checkpoint_id: CheckpointId) -> &'static str {
     match checkpoint_id {
-        CheckpointId::MorningQuiet => "Morning quiet",
-        CheckpointId::Lunchtime => "Lunchtime",
-        CheckpointId::Movement => "Movement",
-        CheckpointId::SleepTime => "Sleep time",
+        CheckpointId::MorningQuiet => text.checkpoint_morning_quiet,
+        CheckpointId::Lunchtime => text.checkpoint_lunchtime,
+        CheckpointId::Movement => text.checkpoint_movement,
+        CheckpointId::SleepTime => text.checkpoint_sleep_time,
     }
 }
 
@@ -1495,21 +1564,21 @@ fn format_measurement(measurement: Measurement) -> String {
 }
 
 /// The choice the operator makes, read from the form.
-fn selection_of(form: &DecisionForm) -> Result<SelectionRequest, String> {
+fn selection_of(form: &DecisionForm, text: &Text) -> Result<SelectionRequest, String> {
     match form.action.as_str() {
         "keep_candidate" => {
             let candidate_id = form
                 .candidate_id
                 .as_deref()
-                .ok_or("The reading to keep is missing.".to_string())?;
-            let candidate_id = Uuid::parse_str(candidate_id)
-                .map_err(|_| "The reading to keep is unknown.".to_string())?;
+                .ok_or(text.keep_missing.to_string())?;
+            let candidate_id =
+                Uuid::parse_str(candidate_id).map_err(|_| text.keep_unknown.to_string())?;
             Ok(SelectionRequest::KeepCandidate { candidate_id })
         }
         "enter_replacement" => Ok(SelectionRequest::EnterReplacement {
-            measurement: measurement_of(form)?,
+            measurement: measurement_of(form, text)?,
         }),
-        action => Err(format!("The action {action} is not known.")),
+        action => Err(text.action_unknown(action)),
     }
 }
 
@@ -1517,41 +1586,37 @@ fn selection_of(form: &DecisionForm) -> Result<SelectionRequest, String> {
 ///
 /// The moment is entered in the time zone of the reading, and the offset of that zone at
 /// that moment belongs to the measurement, so the domain can check the two.
-fn measurement_of(form: &DecisionForm) -> Result<MeasurementRequest, String> {
+fn measurement_of(form: &DecisionForm, text: &Text) -> Result<MeasurementRequest, String> {
     let spo2 = form
         .spo2_percent
         .as_deref()
-        .ok_or("The saturation is missing.".to_string())?
+        .ok_or(text.saturation_missing.to_string())?
         .parse::<f64>()
-        .map_err(|_| "The saturation is not a number.".to_string())?;
+        .map_err(|_| text.saturation_not_a_number.to_string())?;
     let heart_rate = form
         .heart_rate_bpm
         .as_deref()
-        .ok_or("The heart rate is missing.".to_string())?
+        .ok_or(text.heart_rate_missing.to_string())?
         .parse::<i64>()
-        .map_err(|_| "The heart rate is not a number.".to_string())?;
+        .map_err(|_| text.heart_rate_not_a_number.to_string())?;
     let local = form
         .measured_at
         .as_deref()
-        .ok_or("The moment of the measurement is missing.".to_string())?;
+        .ok_or(text.moment_missing.to_string())?;
     let local = NaiveDateTime::parse_from_str(local, "%Y-%m-%dT%H:%M")
-        .map_err(|_| "The moment of the measurement is not a date and a time.".to_string())?;
+        .map_err(|_| text.moment_not_a_date_time.to_string())?;
     let zone_name = form
         .entered_time_zone
         .as_deref()
-        .ok_or("The time zone is missing.".to_string())?;
+        .ok_or(text.zone_missing.to_string())?;
     let zone: Tz = zone_name
         .parse()
-        .map_err(|_| format!("The time zone {zone_name} is not known."))?;
+        .map_err(|_| text.zone_not_known(zone_name))?;
 
     let measured_at = match zone.from_local_datetime(&local) {
         LocalResult::Single(moment) => moment.with_timezone(&Utc),
         LocalResult::Ambiguous(moment, _) => moment.with_timezone(&Utc),
-        LocalResult::None => {
-            return Err(format!(
-                "The moment {local} does not exist in the time zone {zone_name}."
-            ))
-        }
+        LocalResult::None => return Err(text.moment_not_in_zone(&local.to_string(), zone_name)),
     };
     let local = measured_at.with_timezone(&zone);
     let zone_offset = local.offset();
@@ -1569,13 +1634,11 @@ fn measurement_of(form: &DecisionForm) -> Result<MeasurementRequest, String> {
 }
 
 /// The message the pages carry after a decision.
-fn result_message(result: Option<&str>) -> String {
+fn result_message(text: &Text, result: Option<&str>) -> String {
     match result {
-        Some("kept") => "The reading was kept.".to_string(),
-        Some("replaced") => "The replacement was entered.".to_string(),
-        Some("discarded") => {
-            "The readings were discarded. They stay visible in the history.".to_string()
-        }
+        Some("kept") => text.result_kept.to_string(),
+        Some("replaced") => text.result_replaced.to_string(),
+        Some("discarded") => text.result_discarded.to_string(),
         _ => String::new(),
     }
 }
@@ -1590,7 +1653,11 @@ fn result_key(action: &str) -> &'static str {
 }
 
 /// The operator that makes the decision.
-async fn reviewer_of(state: &ApiState, session: &AdminSession) -> Result<Reviewer, Response> {
+async fn reviewer_of(
+    state: &ApiState,
+    session: &AdminSession,
+    words: &Words,
+) -> Result<Reviewer, Response> {
     match state
         .sessions
         .load_operator_by_id(session.operator_id.clone())
@@ -1601,8 +1668,9 @@ async fn reviewer_of(state: &ApiState, session: &AdminSession) -> Result<Reviewe
             label: operator.username,
         }),
         Ok(None) => Err(error_page(
+            words,
             StatusCode::UNAUTHORIZED,
-            "The operator of the session is unknown.",
+            words.text.operator_session_unknown,
         )),
         Err(failure) => Err(problem(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -1645,9 +1713,10 @@ fn local_now(state: &ApiState, zone: &str) -> String {
 }
 
 /// The model of the sign-in page.
-fn sign_in_model(username: String, feedback: String) -> SignInPage {
+fn sign_in_model(words: &Words, username: String, feedback: String) -> SignInPage {
     SignInPage {
-        title: "Sign in",
+        title: words.text.title_sign_in.to_string(),
+        words: *words,
         signed_in: false,
         operator: String::new(),
         form_token: String::new(),
@@ -1657,9 +1726,10 @@ fn sign_in_model(username: String, feedback: String) -> SignInPage {
 }
 
 /// The page that answers a failure of the review.
-fn error_page(status: StatusCode, message: &str) -> Response {
+fn error_page(words: &Words, status: StatusCode, message: &str) -> Response {
     let model = ErrorPage {
-        title: "Something went wrong",
+        title: words.text.title_error.to_string(),
+        words: *words,
         signed_in: false,
         operator: String::new(),
         form_token: String::new(),
@@ -1669,22 +1739,13 @@ fn error_page(status: StatusCode, message: &str) -> Response {
 }
 
 /// The feedback of a failure of the review, for the operator.
-fn review_feedback(failure: ReviewError) -> (StatusCode, String) {
+fn review_feedback(failure: ReviewError, text: &Text) -> (StatusCode, String) {
     match failure {
-        ReviewError::Stale => (
-            StatusCode::CONFLICT,
-            "This checkpoint changed while the page was open. Its readings are shown again below, decide again.".to_string(),
-        ),
-        ReviewError::NotInReview => (
-            StatusCode::CONFLICT,
-            "This checkpoint does not wait for a decision any more.".to_string(),
-        ),
+        ReviewError::Stale => (StatusCode::CONFLICT, text.stale_feedback.to_string()),
+        ReviewError::NotInReview => (StatusCode::CONFLICT, text.not_in_review.to_string()),
         ReviewError::InvalidRequest(detail) => (StatusCode::BAD_REQUEST, detail),
-        ReviewError::NotFound => (StatusCode::NOT_FOUND, "The checkpoint is unknown.".to_string()),
-        ReviewError::Storage(failure) => (
-            StatusCode::SERVICE_UNAVAILABLE,
-            failure.reason,
-        ),
+        ReviewError::NotFound => (StatusCode::NOT_FOUND, text.checkpoint_unknown.to_string()),
+        ReviewError::Storage(failure) => (StatusCode::SERVICE_UNAVAILABLE, failure.reason),
     }
 }
 
@@ -1757,4 +1818,49 @@ fn redirect(status: StatusCode, location: &str) -> Response {
         .headers_mut()
         .insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
     response
+}
+
+/// Remembers the language the operator chooses, and returns to the page it came from.
+async fn language_switch(
+    headers: HeaderMap,
+    query: Result<Query<LanguageQuery>, QueryRejection>,
+) -> Response {
+    let choice = match query {
+        Ok(Query(query)) => query.to.unwrap_or_default(),
+        Err(_) => String::new(),
+    };
+    let mut response = redirect(StatusCode::SEE_OTHER, &return_path(&headers));
+    response.headers_mut().insert(
+        header::SET_COOKIE,
+        text::language_cookie(&choice).parse().unwrap(),
+    );
+    response
+}
+
+/// The page the switch returns to: the page of the dashboard that the operator left.
+///
+/// The referer of a link is the page it stands on. Only a path of this dashboard is taken,
+/// so the switch cannot be turned into a redirect to another site.
+fn return_path(headers: &HeaderMap) -> String {
+    const FALLBACK: &str = "/dashboard/review";
+
+    let Some(referer) = headers
+        .get(header::REFERER)
+        .and_then(|value| value.to_str().ok())
+    else {
+        return FALLBACK.to_string();
+    };
+    let path = match referer.split_once("://") {
+        Some((_, rest)) => match rest.find('/') {
+            Some(index) => &rest[index..],
+            None => return FALLBACK.to_string(),
+        },
+        None => referer,
+    };
+    let path = path.split(['?', '#']).next().unwrap_or(path);
+    if path.starts_with("/dashboard/") && !path.contains("//") {
+        path.to_string()
+    } else {
+        FALLBACK.to_string()
+    }
 }

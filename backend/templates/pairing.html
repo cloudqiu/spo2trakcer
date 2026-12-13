@@ -2,36 +2,34 @@
 
 {% block content %}
 <section aria-labelledby="pairing-heading">
-  <h2 id="pairing-heading">Pair a phone</h2>
+  <h2 id="pairing-heading">{{ words.text.pairing_heading }}</h2>
   <p>
-    The phone reads this code under "Pair with the backend" in its settings. The code holds
-    for five minutes and can be used once, so give a new code when the phone is ready.
+    {{ words.text.pairing_note }}
   </p>
 
   <div class="pairing">
-    <div class="pairing-qr" id="pairing-qr">
+    <div class="pairing-qr" id="pairing-qr" data-alt="{{ words.text.qr_alt }}">
       <noscript>
-        The QR code needs a script to draw it. The phone can only read a code that is
-        drawn, so open the page in a browser that runs scripts.
+        {{ words.text.pairing_noscript }}
       </noscript>
     </div>
     <dl class="facts">
       <div>
-        <dt>Address of the backend</dt>
+        <dt>{{ words.text.address_of_backend }}</dt>
         <dd>{{ endpoint }}</dd>
       </div>
       <div>
-        <dt>Fingerprint of the key</dt>
+        <dt>{{ words.text.key_fingerprint }}</dt>
         <dd class="fingerprint">{{ fingerprint }}</dd>
       </div>
       <div>
-        <dt>The code expires at</dt>
+        <dt>{{ words.text.code_expires_at }}</dt>
         <dd>{{ expires_at }}</dd>
       </div>
     </dl>
   </div>
 
-  <p><a class="button-link" href="/dashboard/pairing">Give me a new code</a></p>
+  <p><a class="button-link" href="/dashboard/pairing">{{ words.text.new_code }}</a></p>
 </section>
 
 <script type="application/json" id="pairing-payload">{{ payload|safe }}</script>
@@ -49,7 +47,7 @@
     target.innerHTML = qr.createSvgTag({
       cellSize: 6,
       margin: 2,
-      alt: { text: 'The pairing code of the backend' }
+      alt: { text: target.getAttribute('data-alt') || '' }
     });
   })();
 </script>

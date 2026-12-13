@@ -1103,3 +1103,206 @@ async fn the_encoder_of_the_qr_codes_ships_with_the_backend() {
     let body = String::from_utf8(body.to_vec()).expect("the bundle is text");
     assert!(body.contains("createSvgTag"), "the bundle draws a QR code");
 }
+
+/// The page of the dashboard that a browser asked for in a language.
+async fn page_in(app: &Router, cookie: &str, path: &str, language: &str) -> (StatusCode, String) {
+    let response = app
+        .clone()
+        .oneshot(
+            Request::get(path)
+                .header(header::COOKIE, cookie.to_string())
+                .header(header::ACCEPT_LANGUAGE, language.to_string())
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    let status = response.status();
+    let body = to_bytes(response.into_body(), 65536).await.unwrap();
+    (
+        status,
+        String::from_utf8(body.to_vec()).expect("the page is text"),
+    )
+}
+
+/// The answer of the switch of the language.
+async fn switch_language(
+    app: &Router,
+    path: &str,
+    referer: &str,
+) -> (StatusCode, Option<String>, Option<String>) {
+    let response = app
+        .clone()
+        .oneshot(
+            Request::get(path)
+                .header(header::REFERER, referer.to_string())
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    let status = response.status();
+    let header_of = |name: header::HeaderName| {
+        response
+            .headers()
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_string)
+    };
+    (
+        status,
+        header_of(header::LOCATION),
+        header_of(header::SET_COOKIE),
+    )
+}
+
+#[tokio::test]
+async fn the_browser_language_chooses_the_words_of_the_page() {
+    let (app, _) = harness().await;
+    let cookie = dashboard_sign_in(&app).await;
+
+    let (status, body) = page_in(
+        &app,
+        &cookie,
+        "/dashboard/review",
+        "zh-CN,zh;q=0.9,en;q=0.8",
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        body.contains("lang=\"zh-Hans\""),
+        "the page names its language"
+    );
+    assert!(
+        body.contains("等待决定的检查点"),
+        "the heading is in Chinese"
+    );
+    assert!(
+        body.contains("显示该范围"),
+        "the controls of the range are in Chinese"
+    );
+    assert!(body.contains("待复核"), "the navigation is in Chinese");
+    assert!(
+        body.contains("to=auto\" aria-current=\"true\""),
+        "a language of the browser is no choice of the operator"
+    );
+}
+
+#[tokio::test]
+async fn the_operator_chooses_the_language_and_the_pages_keep_it() {
+    let (app, _) = harness().await;
+    let cookie = dashboard_sign_in(&app).await;
+
+    let (status, location, set_cookie) = switch_language(
+        &app,
+        "/dashboard/language?to=zh",
+        "https://192.168.1.42:8443/dashboard/trends?from=2026-12-01",
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(
+        location.as_deref(),
+        Some("/dashboard/trends"),
+        "the switch returns to the page it came from"
+    );
+    let set_cookie = set_cookie.expect("the choice is remembered");
+    assert!(
+        set_cookie.starts_with("tracker_language=zh;"),
+        "the cookie carries the choice"
+    );
+    assert!(
+        set_cookie.contains("Path=/dashboard"),
+        "the cookie belongs to the dashboard"
+    );
+
+    let both = format!("{cookie}; tracker_language=zh");
+    let (_, body) = page(&app, &both, "/dashboard/review").await;
+
+    assert!(
+        body.contains("待复核"),
+        "the next page keeps the chosen language"
+    );
+    assert!(
+        body.contains("lang=\"zh-Hans\""),
+        "the next page names its language"
+    );
+}
+
+#[tokio::test]
+async fn the_choice_of_the_operator_beats_the_browser() {
+    let (app, _) = harness().await;
+    let cookie = dashboard_sign_in(&app).await;
+    let both = format!("{cookie}; tracker_language=en");
+
+    let (_, body) = page_in(&app, &both, "/dashboard/review", "zh-CN,zh;q=0.9").await;
+
+    assert!(body.contains("Pending reviews"), "the chosen language wins");
+    assert!(
+        !body.contains("待复核"),
+        "the browser does not override the choice"
+    );
+}
+
+#[tokio::test]
+async fn the_switch_follows_the_browser_again_and_returns_to_the_dashboard() {
+    let (app, _) = harness().await;
+
+    let (status, location, set_cookie) = switch_language(
+        &app,
+        "/dashboard/language?to=auto",
+        "https://example.test/phishing",
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(
+        location.as_deref(),
+        Some("/dashboard/review"),
+        "a page of another site is not taken"
+    );
+    let set_cookie = set_cookie.expect("the switch answers with a cookie");
+    assert!(
+        set_cookie.contains("Max-Age=0"),
+        "the choice is forgotten, so the browser decides again"
+    );
+}
+
+#[tokio::test]
+async fn the_switch_of_the_language_stands_on_the_page_of_the_sign_in() {
+    let (app, _) = harness().await;
+
+    let response = app
+        .clone()
+        .oneshot(
+            Request::get("/dashboard/sign-in")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = to_bytes(response.into_body(), 65536).await.unwrap();
+    let body = String::from_utf8(body.to_vec()).expect("the page is text");
+
+    assert!(
+        body.contains("Operator name"),
+        "a browser without a language gets English"
+    );
+    assert!(
+        body.contains("href=\"/dashboard/language?to=zh\""),
+        "the switch offers Chinese before the sign-in"
+    );
+    assert!(
+        body.contains("href=\"/dashboard/language?to=en\""),
+        "the switch offers English before the sign-in"
+    );
+    assert!(
+        body.contains("to=auto\" aria-current=\"true\""),
+        "a request without a choice follows the browser"
+    );
+}

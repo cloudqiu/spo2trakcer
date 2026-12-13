@@ -6,56 +6,55 @@
 {% endif %}
 
 <section aria-labelledby="range-heading">
-  <h2 id="range-heading">The range</h2>
+  <h2 id="range-heading">{{ words.text.the_range }}</h2>
   <form class="range-form" method="get" action="/dashboard/trends">
     <span class="field">
-      <label for="from">From</label>
+      <label for="from">{{ words.text.from }}</label>
       <input type="date" id="from" name="from" value="{{ from }}" />
     </span>
     <span class="field">
-      <label for="through">Through</label>
+      <label for="through">{{ words.text.through }}</label>
       <input type="date" id="through" name="through" value="{{ through }}" />
     </span>
     <span class="field">
-      <label for="checkpoint">Checkpoint</label>
+      <label for="checkpoint">{{ words.text.checkpoint }}</label>
       <select id="checkpoint" name="checkpoint">
         {% for option in checkpoint_options %}
         <option value="{{ option.code }}"{% if option.selected %} selected{% endif %}>{{ option.label }}</option>
         {% endfor %}
       </select>
     </span>
-    <button type="submit">Show the range</button>
+    <button type="submit">{{ words.text.show_range }}</button>
   </form>
 </section>
 
 <section aria-labelledby="graphs-heading">
-  <h2 id="graphs-heading">The graphs</h2>
+  <h2 id="graphs-heading">{{ words.text.the_graphs }}</h2>
   <p class="note">
-    A line breaks at a day without a reading. A mark under a day means a checkpoint of that day waits for a decision.
-    A discarded checkpoint is left out of the graphs.
+    {{ words.text.graphs_note }}
   </p>
   <div class="chart-box">
-    <canvas id="spo2-chart" role="img" aria-label="The saturation of every day of the range">The exact values are in the table below.</canvas>
+    <canvas id="spo2-chart" role="img" aria-label="{{ words.text.saturation_of_range }}" data-unit="%">{{ words.text.chart_fallback }}</canvas>
   </div>
   <div class="chart-box">
-    <canvas id="heart-rate-chart" role="img" aria-label="The heart rate of every day of the range">The exact values are in the table below.</canvas>
+    <canvas id="heart-rate-chart" role="img" aria-label="{{ words.text.heart_rate_of_range }}" data-unit="{{ words.text.bpm_unit }}">{{ words.text.chart_fallback }}</canvas>
   </div>
 </section>
 
 <section aria-labelledby="values-heading">
-  <h2 id="values-heading">The values</h2>
+  <h2 id="values-heading">{{ words.text.the_values }}</h2>
   <div class="table-scroll">
   <table class="listing">
-    <caption>Every checkpoint of the range with its exact values</caption>
+    <caption>{{ words.text.values_caption }}</caption>
     <thead>
       <tr>
-        <th scope="col">Tracking date</th>
-        <th scope="col">Checkpoint</th>
-        <th scope="col">SpO₂</th>
-        <th scope="col">Heart rate</th>
-        <th scope="col">Measured at</th>
-        <th scope="col">Source</th>
-        <th scope="col">State</th>
+        <th scope="col">{{ words.text.tracking_date }}</th>
+        <th scope="col">{{ words.text.checkpoint }}</th>
+        <th scope="col">{{ words.text.saturation }}</th>
+        <th scope="col">{{ words.text.heart_rate }}</th>
+        <th scope="col">{{ words.text.measured_at }}</th>
+        <th scope="col">{{ words.text.source }}</th>
+        <th scope="col">{{ words.text.state }}</th>
       </tr>
     </thead>
     <tbody>
@@ -123,11 +122,14 @@
       }
     };
 
-    function build(canvasId, key, unit) {
+    function build(canvasId, key) {
       var canvas = document.getElementById(canvasId);
       if (!canvas || typeof Chart === 'undefined') {
         return;
       }
+      // The unit of the values belongs to the page, so a page in Chinese shows the unit of
+      // its language in the tooltips as well.
+      var unit = canvas.getAttribute('data-unit') || '';
       var datasets = [];
       for (var s = 0; s < data.series.length; s++) {
         var one = data.series[s];
@@ -170,7 +172,9 @@
               displayColors: true,
               callbacks: {
                 title: function (items) { return data.dates[items[0].dataIndex]; },
-                label: function (item) { return item.dataset.label + ': ' + item.parsed.y + ' ' + unit; }
+                label: function (item) {
+                  return item.dataset.label + ': ' + item.parsed.y + (unit ? ' ' + unit : '');
+                }
               }
             }
           },
@@ -190,8 +194,8 @@
       });
     }
 
-    build('spo2-chart', 'spo2', '%');
-    build('heart-rate-chart', 'heartRate', 'bpm');
+    build('spo2-chart', 'spo2');
+    build('heart-rate-chart', 'heartRate');
   })();
 </script>
 {% endblock %}

@@ -1,30 +1,35 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="{{ words.html_lang }}">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
-    <title>{{ title }} · SpO₂ tracker</title>
+    <title>{{ title }} · {{ words.text.app_name }}</title>
     <link rel="stylesheet" href="/dashboard/dashboard.css" />
   </head>
   <body>
-    <a class="skip-link" href="#main">Skip to the main content</a>
+    <a class="skip-link" href="#main">{{ words.text.skip_to_content }}</a>
     <header class="page-header">
-      <div>
-        <p class="eyebrow">SpO₂ tracker</p>
+      <div class="page-title">
+        <p class="eyebrow">{{ words.text.app_name }}</p>
         <h1>{{ title }}</h1>
       </div>
       {% if signed_in %}
-      <nav class="page-nav" aria-label="Dashboard">
-        <a href="/dashboard/review">Pending reviews</a>
-        <a href="/dashboard/trends">Trends</a>
-        <a href="/dashboard/pairing">Pair a phone</a>
+      <nav class="page-nav" aria-label="{{ words.text.dashboard_nav }}">
+        <a href="/dashboard/review">{{ words.text.pending_reviews }}</a>
+        <a href="/dashboard/trends">{{ words.text.trends }}</a>
+        <a href="/dashboard/pairing">{{ words.text.pair_a_phone }}</a>
         <form method="post" action="/dashboard/sign-out" class="inline-form">
           <input type="hidden" name="csrf_token" value="{{ form_token }}" />
-          <button type="submit" class="link-button">Sign out ({{ operator }})</button>
+          <button type="submit" class="link-button">{{ words.text.sign_out(operator) }}</button>
         </form>
       </nav>
       {% endif %}
+      <nav class="language-nav" aria-label="{{ words.text.language_nav }}">
+        <a href="/dashboard/language?to=auto"{% if words.choice == "auto" %} aria-current="true"{% endif %}>{{ words.text.language_auto }}</a>
+        <a href="/dashboard/language?to=en"{% if words.choice == "en" %} aria-current="true"{% endif %}>{{ words.text.language_english }}</a>
+        <a href="/dashboard/language?to=zh"{% if words.choice == "zh" %} aria-current="true"{% endif %}>{{ words.text.language_chinese }}</a>
+      </nav>
     </header>
     <main id="main" tabindex="-1">
       {% block content %}{% endblock %}

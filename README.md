@@ -63,7 +63,7 @@ Reminders use inexact daily alarms, so Android may delay or batch them to save b
 
 ## Language
 
-The app speaks English and Simplified Chinese. Settings has a language section with "Follow system", "English" and "简体中文". The choice belongs to the phone, so it survives a restart, and the app and the reminders follow it. The checkpoints keep their ids in every language, so a reading means the same thing to the backend whichever language the caregiver reads.
+The app speaks English and Simplified Chinese. Settings has a language section with "Follow system", "English" and "简体中文". The choice belongs to the phone, so it survives a restart, and the app and the reminders follow it. The checkpoints keep their ids in every language, so a reading means the same thing to the backend whichever language the caregiver reads. The dashboard of the operator speaks the same two languages; it has a switch of its own, described in [Dashboard](#dashboard).
 
 ## Pairing a phone
 
@@ -280,6 +280,7 @@ The dashboard is the operator's side of the review. It is a set of pages that th
 | `GET /dashboard/review/{checkpoint_record_id}` | One checkpoint with its versions side by side, its decisions and its three actions. |
 | `GET /dashboard/review/{checkpoint_record_id}/discard` | The confirmation of a discard, before anything is written. |
 | `GET /dashboard/pairing` | The pairing code of the contract, drawn as a QR code for a phone. |
+| `GET /dashboard/language?to=en\|zh\|auto` | The switch of the language: remembers the choice, or hands it back to the browser. |
 | `POST /dashboard/sign-in` | The sign-in form. |
 
 The page of a checkpoint lays every version of that piece of data side by side: one column per version and one row per field — the saturation, the heart rate, the moment it was measured, the moment the backend received it and the revision number. The version is headed by the phone it came from, and a version that arrived after the last decision is marked, so the reviewer sees why the checkpoint asked again.
@@ -289,6 +290,8 @@ The fields the versions disagree on are marked in the row, and a version whose v
 The operator resolves a checkpoint with one of three actions: keep one of the versions, enter a replacement, or discard all of them. Discarding asks first, and the confirmation names the checkpoint, its day and the values it discards. The readings stay in the history of the checkpoint and in the database; the checkpoint itself becomes a gap.
 
 Every decision names the review version the page was loaded with. A decision against a page that went out of date is refused with a page that explains it and shows the readings again, so the operator decides again on the current state. The history of a checkpoint shows the decisions with their reviewer, their moment and the values they acted on.
+
+The dashboard speaks English and Simplified Chinese. Every page carries a switch in its header with "Follow the browser", "English" and "简体中文": a page follows the `Accept-Language` header until the operator chooses a language, and the choice is remembered in a cookie of the dashboard, so the next page keeps it. The words live in one catalog of the HTTP adapter (`backend/src/adapters/http/text.rs`), and both languages fill the same fields, so a message cannot exist in one language only.
 
 The pages are keyboard-first: the first key press reaches a link that skips to the content, the actions are real buttons, the fields have labels, the focus is visible and nothing needs a pointer.
 

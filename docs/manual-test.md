@@ -338,6 +338,19 @@ Chinese. Then switch back to "Follow system".
 | The ids do not change | The checkpoints are still `morning_quiet`, `lunchtime`, `movement` and `sleep_time` in the dashboard. |
 | The readings mean the same | A reading taken in one language shows the same value in the trends of the other phone. |
 
+### 8.3 The dashboard
+
+Open the dashboard on the machine of the backend, in a browser whose language
+is Chinese: the pages follow it. The switch in the header changes the language
+either way.
+
+| Check | What to watch for |
+| --- | --- |
+| The pages follow the browser | The navigation reads 待复核, 趋势 and 配对手机. |
+| The choice stays | Pick "简体中文" and open another page: it is in Chinese. |
+| The browser decides again | Pick "Follow the browser" and reload: the pages take the language of the browser again. |
+| The data does not change | The checkpoint ids (`morning_quiet` and the others), the dates and the values stay as they are; only the words change. |
+
 ## The sheet to write down
 
 Fill this sheet while the run goes, and keep it with the result of the
