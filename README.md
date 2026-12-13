@@ -82,6 +82,30 @@ Set-Location android
 .\gradlew.bat connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=io.github.cloudqiu.spo2tracker.adapters.persistence.PendingUploadRepositoryTest
 ```
 
+## Acceptance run
+
+The [runbook](docs/runbook.md) holds the checklist of the two-phone workflow, the result of the acceptance run of this repository, the troubles of a normal LAN and the two languages of the app.
+
+The checks of the checklist are repeatable. The scenario of the backend is a test of the repository, the scenario of the phone is a test of the repository, and the harness of the run puts the two together:
+
+```powershell
+cargo test --manifest-path backend\Cargo.toml --test two_phones
+
+Set-Location android
+.\gradlew.bat connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=io.github.cloudqiu.spo2tracker.acceptance.LanAcceptanceTest
+Set-Location ..
+
+.\scripts\acceptance\acceptance.ps1
+```
+
+The last command starts the backend of the run on the address of the local network with a database of its own, issues a pairing code for every phone of the run, renders every code as a QR code, pairs the phones with the code, runs the scenario of the phone against the running backend and writes the result of every check into `.acceptance/report-<mode>.json`. The mode `fresh` starts with an empty database and with an app that was never paired, the mode `upgrade` keeps the database of the run and the data of the phones.
+
+The run needs the port of the backend free, so the service of the operator has to be stopped first:
+
+```powershell
+docker compose stop backend
+```
+
 ## Backend build
 
 The backend is a Cargo workspace with the service in `backend/` and the domain crate in `backend/crates/domain/`. It needs a Rust toolchain (1.89 or newer) with `clippy` and `rustfmt`.
@@ -150,12 +174,12 @@ The container listens on every address of the container and the host publishes t
 
 ```powershell
 docker compose logs -f backend
-curl.exe -k https://192.168.0.107:8443/ready
+curl.exe -k https://<the address of the LAN>:8443/ready
 ```
 
 The certificate of the service is its own, so a client has to accept it, and `curl` does that with `-k). A phone does not need to: it checks the fingerprint of the QR code against the certificate of the service.
 
-The QR code of the pairing page carries `https://192.168.0.107:8443/api/v1`. When the address of the machine changes, run the script again or set `SPO2_ADVERTISED_HOST` by hand and issue a fresh pairing code. The service keeps its identity in the database, so a phone that is paired already only needs the new address.
+The QR code of a pairing code carries the address of the LAN, for example `https://192.168.0.107:8443/api/v1`. When the address of the machine changes, run the script again or set `SPO2_ADVERTISED_HOST` by hand and issue a fresh pairing code. The service keeps its identity in the database, so a phone that is paired already only needs the new address.
 
 ### Stop the service
 

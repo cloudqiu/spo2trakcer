@@ -7,3 +7,7 @@ backups/
 
 # The heap dumps of a build that ran out of memory.
 *.hprof
+
+# The work directory of the acceptance run: the database of the run, the tools
+# it fetched, the report and the screenshots.
+.acceptance/
