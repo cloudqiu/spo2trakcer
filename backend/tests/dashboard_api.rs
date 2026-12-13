@@ -1306,3 +1306,216 @@ async fn the_switch_of_the_language_stands_on_the_page_of_the_sign_in() {
         "a request without a choice follows the browser"
     );
 }
+
+/// The rows of the table of the values of a page.
+fn values_rows(html: &str) -> Vec<String> {
+    let start = html
+        .find("id=\"values-heading\"")
+        .expect("the values have a heading");
+    let page = &html[start..];
+    let body = page.find("<tbody>").expect("the table has a body") + "<tbody>".len();
+    let end = page
+        .find("</tbody>")
+        .expect("the table has a body that ends");
+    page[body..end]
+        .split("<tr>")
+        .skip(1)
+        .map(|row| row.to_string())
+        .collect()
+}
+
+/// The data of the graphs of a page.
+fn trend_data(html: &str) -> serde_json::Value {
+    let marker = "id=\"trend-data\">";
+    let start = html.find(marker).expect("the page carries its data") + marker.len();
+    let end = start + html[start..].find("</script>").expect("the data ends");
+    serde_json::from_str(&html[start..end]).expect("the data is JSON")
+}
+
+#[tokio::test]
+async fn the_values_are_paged_and_count_the_rows() {
+    let (app, _) = harness().await;
+    let cookie = dashboard_sign_in(&app).await;
+
+    // The default range covers the fourteen days before today and today itself, so
+    // every checkpoint of every one of the fifteen days is sixty rows.
+    let (status, body) = page(&app, &cookie, "/dashboard/trends").await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(values_rows(&body).len(), 25, "a page holds 25 rows");
+    assert!(body.contains("Page 1 of 3"), "the page counts the pages");
+    assert!(body.contains("60 rows"), "the page counts the rows");
+    assert!(
+        body.contains("aria-disabled=\"true\">Previous page"),
+        "the first page has no page before it"
+    );
+
+    let (status, body) = page(&app, &cookie, "/dashboard/trends?page=2").await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(values_rows(&body).len(), 25);
+    assert!(body.contains("Page 2 of 3"));
+
+    let (status, body) = page(&app, &cookie, "/dashboard/trends?page=3").await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(values_rows(&body).len(), 10, "the last page holds the rest");
+    assert!(
+        body.contains("aria-disabled=\"true\">Next page"),
+        "the last page has no page after it"
+    );
+}
+
+#[tokio::test]
+async fn the_values_can_be_narrowed_to_one_checkpoint() {
+    let (app, _) = harness().await;
+    let cookie = dashboard_sign_in(&app).await;
+
+    let (status, body) = page(
+        &app,
+        &cookie,
+        "/dashboard/trends?values_checkpoint=morning_quiet",
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK);
+    let rows = values_rows(&body);
+    assert_eq!(rows.len(), 15, "one checkpoint of every day of the range");
+    assert!(
+        rows.iter().all(|row| row.contains("Morning quiet")),
+        "every row is that checkpoint"
+    );
+    assert!(
+        body.contains("15 rows"),
+        "the page counts the rows of the filter"
+    );
+    assert_eq!(
+        trend_data(&body)["series"]
+            .as_array()
+            .map(|series| series.len()),
+        Some(4),
+        "the graphs keep every checkpoint"
+    );
+}
+
+#[tokio::test]
+async fn the_values_can_be_narrowed_to_a_range_of_days() {
+    let (app, _) = harness().await;
+    let cookie = dashboard_sign_in(&app).await;
+
+    let (status, body) = page(
+        &app,
+        &cookie,
+        "/dashboard/trends?values_from=2026-12-01&values_through=2026-12-02&values_checkpoint=morning_quiet",
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK);
+    let rows = values_rows(&body);
+    assert_eq!(rows.len(), 2, "two days of one checkpoint");
+    assert!(rows[0].contains("2026-12-01"));
+    assert!(rows[1].contains("2026-12-02"));
+    assert_eq!(
+        trend_data(&body)["labels"]
+            .as_array()
+            .map(|list| list.len()),
+        Some(15),
+        "the graphs keep the range of the page"
+    );
+}
+
+#[tokio::test]
+async fn a_page_of_the_values_keeps_the_filters_of_both_forms() {
+    let (app, _) = harness().await;
+    let cookie = dashboard_sign_in(&app).await;
+
+    let (status, body) = page(
+        &app,
+        &cookie,
+        "/dashboard/trends?from=2026-12-01&through=2026-12-13&checkpoint=lunchtime&values_checkpoint=morning_quiet",
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        values_rows(&body).len(),
+        13,
+        "thirteen days of one checkpoint"
+    );
+    assert!(body.contains("Page 1 of 1"));
+
+    assert!(
+        body.contains("name=\"from\" value=\"2026-12-01\""),
+        "the form of the values carries the range of the graphs"
+    );
+    assert!(
+        body.contains("name=\"checkpoint\" value=\"lunchtime\""),
+        "the form of the values carries the checkpoint of the graphs"
+    );
+    assert!(
+        body.contains("name=\"values_checkpoint\" value=\"morning_quiet\""),
+        "the form of the range carries the filter of the values"
+    );
+
+    let data = trend_data(&body);
+    assert_eq!(
+        data["series"].as_array().map(|series| series.len()),
+        Some(1)
+    );
+    assert_eq!(data["series"][0]["label"].as_str(), Some("Lunchtime"));
+}
+
+#[tokio::test]
+async fn a_page_of_the_values_that_is_not_a_number_leads_to_a_page_that_exists() {
+    let (app, _) = harness().await;
+    let cookie = dashboard_sign_in(&app).await;
+
+    let (status, body) = page(&app, &cookie, "/dashboard/trends?page=seven").await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        body.contains("Page 1 of 3"),
+        "a page that is no number is the first"
+    );
+
+    let (status, body) = page(&app, &cookie, "/dashboard/trends?page=99").await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        body.contains("Page 3 of 3"),
+        "a page past the end is the last"
+    );
+    assert_eq!(values_rows(&body).len(), 10);
+}
+
+#[tokio::test]
+async fn a_filter_of_the_values_that_is_not_a_date_says_so() {
+    let (app, _) = harness().await;
+    let cookie = dashboard_sign_in(&app).await;
+
+    let (status, body) = page(&app, &cookie, "/dashboard/trends?values_from=soon").await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        body.contains("The start date soon is not a date."),
+        "the page explains the value it could not read"
+    );
+    assert_eq!(values_rows(&body).len(), 25, "the default range stands");
+}
+
+#[tokio::test]
+async fn the_pages_of_the_values_speak_the_chosen_language() {
+    let (app, _) = harness().await;
+    let cookie = dashboard_sign_in(&app).await;
+
+    let (status, body) = page_in(&app, &cookie, "/dashboard/trends", "zh-CN,zh;q=0.9").await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("上一页"), "the paging is in Chinese");
+    assert!(
+        body.contains("第 1 页，共 3 页"),
+        "the page counts in Chinese"
+    );
+    assert!(body.contains("共 60 行"), "the rows are counted in Chinese");
+    assert!(body.contains("筛选"), "the filter is in Chinese");
+}

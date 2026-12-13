@@ -203,6 +203,12 @@ Choose the range that holds today and the checkpoint "Morning quiet". The
 graph shows the value of today, and the table under it names the day, the
 value, the source and the state `accepted`.
 
+The table "The values" has a filter of its own. Narrow it to "Morning quiet"
+and press "Filter": the table keeps only the rows of that checkpoint, while
+the graphs keep the checkpoint of the page. The foot of the table counts the
+rows and names the page, and "Next page" walks through the rest with the
+filter unchanged.
+
 ## Part 4: the backend is down
 
 ### 4.1 The reading waits

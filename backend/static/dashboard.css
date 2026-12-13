@@ -304,6 +304,46 @@ a:hover {
   color: var(--ink-soft);
 }
 
+/* The pages of the table of the values. */
+
+.pagination {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem 0.9rem;
+  align-items: center;
+  margin: 0.9rem 0 0;
+  font-size: 0.9rem;
+}
+
+.pagination a,
+.pagination span {
+  padding: 0.3rem 0.75rem;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  text-decoration: none;
+}
+
+.pagination a:hover {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent-strong);
+}
+
+.pagination [aria-disabled="true"] {
+  border-color: var(--line);
+  color: var(--ink-soft);
+}
+
+.pagination .page-count {
+  border: none;
+  font-weight: 600;
+}
+
+.pagination .note {
+  padding: 0;
+  border: none;
+}
+
 /* The facts of one checkpoint. */
 
 .facts {

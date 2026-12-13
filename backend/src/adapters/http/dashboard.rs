@@ -45,6 +45,9 @@ const DEFAULT_RANGE_DAYS: i64 = 365;
 /// The days the trends cover when the operator names no range.
 const DEFAULT_TREND_DAYS: i64 = 14;
 
+/// The rows of the table of the values that one page holds.
+const VALUES_PER_PAGE: usize = 25;
+
 /// The code of the filter that asks for every checkpoint.
 const ALL_CHECKPOINTS: &str = "all";
 
@@ -148,12 +151,19 @@ pub struct LanguageQuery {
     pub to: Option<String>,
 }
 
-/// The range and the checkpoint the trends show.
-#[derive(Deserialize)]
+/// The ranges and the checkpoints the trends show.
+///
+/// The graphs and the table of the values have a filter of their own, so a page
+/// carries two of them: the one of the page and the one of the values.
+#[derive(Default, Deserialize)]
 pub struct TrendQuery {
     pub from: Option<String>,
     pub through: Option<String>,
     pub checkpoint: Option<String>,
+    pub values_from: Option<String>,
+    pub values_through: Option<String>,
+    pub values_checkpoint: Option<String>,
+    pub page: Option<String>,
 }
 
 /// The page the operator signs in on.
@@ -325,6 +335,7 @@ struct SubjectMoment {
 }
 
 /// The days a page covers.
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct DayRange {
     from: NaiveDate,
     through: NaiveDate,
@@ -357,8 +368,20 @@ struct TrendsPage {
     form_token: String,
     from: String,
     through: String,
+    checkpoint_code: String,
     checkpoint_options: Vec<CheckpointOption>,
+    values_from: String,
+    values_through: String,
+    values_checkpoint_code: String,
+    values_checkpoint_options: Vec<CheckpointOption>,
     rows: Vec<TrendRow>,
+    page: usize,
+    pages: usize,
+    total: usize,
+    previous_href: String,
+    next_href: String,
+    has_previous: bool,
+    has_next: bool,
     chart_data: String,
     feedback: String,
 }
@@ -878,8 +901,9 @@ async fn stylesheet() -> Response {
 
 /// The trend of the checkpoints over a range of days.
 ///
-/// The graphs and the table show the same outcome of every checkpoint, so a value in the
-/// graph and a row in the table always agree.
+/// The graphs cover the range of the page. The table of the values carries a filter of
+/// its own, so the operator can narrow the table to one checkpoint or to a few days
+/// without losing the graphs.
 async fn trends_page(
     State(state): State<ApiState>,
     headers: HeaderMap,
@@ -895,46 +919,44 @@ async fn trends_page(
     };
 
     let today = state.clock.now().date_naive();
-    let mut from = today - Duration::days(DEFAULT_TREND_DAYS);
-    let mut through = today;
-    let mut checkpoint = None;
-    let mut feedback = String::new();
+    let query = query.map(|Query(query)| query).unwrap_or_default();
+    let defaults = Filter {
+        range: DayRange {
+            from: today - Duration::days(DEFAULT_TREND_DAYS),
+            through: today,
+        },
+        checkpoint: None,
+    };
 
-    if let Ok(Query(range)) = query {
-        if let Some(value) = range.from {
-            match NaiveDate::parse_from_str(&value, "%Y-%m-%d") {
-                Ok(date) => from = date,
-                Err(_) => feedback = words.text.start_date_not_a_date(&value),
-            }
-        }
-        if let Some(value) = range.through {
-            match NaiveDate::parse_from_str(&value, "%Y-%m-%d") {
-                Ok(date) => through = date,
-                Err(_) => feedback = words.text.end_date_not_a_date(&value),
-            }
-        }
-        if let Some(value) = range.checkpoint {
-            if value != ALL_CHECKPOINTS {
-                match CheckpointId::from_code(&value) {
-                    Some(id) => checkpoint = Some(id),
-                    None => feedback = words.text.checkpoint_not_known(&value),
-                }
-            }
-        }
-    }
-
-    if through < from {
-        feedback = words.text.range_reversed.to_string();
-        from = today - Duration::days(DEFAULT_TREND_DAYS);
-        through = today;
-    }
-    if (through - from).num_days() >= MAXIMUM_RANGE_DAYS {
-        feedback = words.text.range_shortened(MAXIMUM_RANGE_DAYS);
-        through = from + Duration::days(MAXIMUM_RANGE_DAYS - 1);
-    }
+    let (graph, graph_feedback) = filter_of(
+        words.text,
+        FilterInput {
+            from: query.from.as_deref(),
+            through: query.through.as_deref(),
+            checkpoint: query.checkpoint.as_deref(),
+        },
+        defaults,
+    );
+    let (values, values_feedback) = filter_of(
+        words.text,
+        FilterInput {
+            from: query.values_from.as_deref(),
+            through: query.values_through.as_deref(),
+            checkpoint: query.values_checkpoint.as_deref(),
+        },
+        graph,
+    );
+    let mut feedback = if values_feedback.is_empty() {
+        graph_feedback
+    } else {
+        values_feedback
+    };
 
     let trends = Trends::new(state.review.clone());
-    let points = match trends.query(from, through, checkpoint).await {
+    let points = match trends
+        .query(graph.range.from, graph.range.through, graph.checkpoint)
+        .await
+    {
         Ok(points) => points,
         Err(TrendError::InvalidRequest(detail)) => {
             feedback = words.text.range_not_usable(&detail);
@@ -948,12 +970,46 @@ async fn trends_page(
             )
         }
     };
+    let values_points = if values == graph {
+        points.clone()
+    } else {
+        match trends
+            .query(values.range.from, values.range.through, values.checkpoint)
+            .await
+        {
+            Ok(points) => points,
+            Err(TrendError::InvalidRequest(detail)) => {
+                feedback = words.text.range_not_usable(&detail);
+                Vec::new()
+            }
+            Err(TrendError::Storage(failure)) => {
+                return problem(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "temporarily_unavailable",
+                    Some(failure.reason),
+                )
+            }
+        }
+    };
+
+    let page = query
+        .page
+        .as_deref()
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(1);
 
     let operator = operator_label(&state, &session).await;
-    let range = DayRange { from, through };
-    let model = trends_model(
-        &points, range, checkpoint, &session, &words, operator, feedback,
-    );
+    let model = trends_model(TrendsView {
+        points: &points,
+        filter: graph,
+        values_points: &values_points,
+        values,
+        page,
+        session: &session,
+        words: &words,
+        operator,
+        feedback,
+    });
     html(model)
 }
 
@@ -1036,18 +1092,96 @@ async fn chart_bundle() -> Response {
     response
 }
 
-/// The model of the page with the trends.
-fn trends_model(
-    points: &[TrendPoint],
+/// A range of days and one checkpoint: what a form of the page asks for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Filter {
     range: DayRange,
     checkpoint: Option<CheckpointId>,
-    session: &AdminSession,
-    words: &Words,
+}
+
+impl Filter {
+    /// The code of the checkpoint, as the forms of the page carry it.
+    fn checkpoint_code(&self) -> &'static str {
+        match self.checkpoint {
+            Some(checkpoint) => checkpoint.code(),
+            None => ALL_CHECKPOINTS,
+        }
+    }
+}
+
+/// The fields of one filter form, as the browser sends them.
+struct FilterInput<'a> {
+    from: Option<&'a str>,
+    through: Option<&'a str>,
+    checkpoint: Option<&'a str>,
+}
+
+/// Reads the filter of one form, falling back to the defaults of the page.
+///
+/// A value the page cannot read leaves that end of the filter at its default and
+/// returns the note that explains why.
+fn filter_of(text: &Text, input: FilterInput<'_>, defaults: Filter) -> (Filter, String) {
+    let mut filter = defaults;
+    let mut feedback = String::new();
+
+    if let Some(value) = input.from {
+        match NaiveDate::parse_from_str(value, "%Y-%m-%d") {
+            Ok(date) => filter.range.from = date,
+            Err(_) => feedback = text.start_date_not_a_date(value),
+        }
+    }
+    if let Some(value) = input.through {
+        match NaiveDate::parse_from_str(value, "%Y-%m-%d") {
+            Ok(date) => filter.range.through = date,
+            Err(_) => feedback = text.end_date_not_a_date(value),
+        }
+    }
+    if let Some(value) = input.checkpoint {
+        if value == ALL_CHECKPOINTS {
+            filter.checkpoint = None;
+        } else {
+            match CheckpointId::from_code(value) {
+                Some(id) => filter.checkpoint = Some(id),
+                None => feedback = text.checkpoint_not_known(value),
+            }
+        }
+    }
+
+    if filter.range.through < filter.range.from {
+        feedback = text.range_reversed.to_string();
+        filter.range = defaults.range;
+    }
+    if (filter.range.through - filter.range.from).num_days() >= MAXIMUM_RANGE_DAYS {
+        feedback = text.range_shortened(MAXIMUM_RANGE_DAYS);
+        filter.range.through = filter.range.from + Duration::days(MAXIMUM_RANGE_DAYS - 1);
+    }
+
+    (filter, feedback)
+}
+
+/// The material of the page with the trends.
+struct TrendsView<'a> {
+    /// The points of the graphs.
+    points: &'a [TrendPoint],
+    /// The range and the checkpoint of the graphs.
+    filter: Filter,
+    /// The points of the table of the values.
+    values_points: &'a [TrendPoint],
+    /// The range and the checkpoint of the table.
+    values: Filter,
+    /// The page of the table the operator asks for, before it is clamped.
+    page: usize,
+    session: &'a AdminSession,
+    words: &'a Words,
     operator: String,
     feedback: String,
-) -> TrendsPage {
-    let DayRange { from, through } = range;
-    let slots: Vec<CheckpointId> = match checkpoint {
+}
+
+/// The model of the page with the trends.
+fn trends_model(view: TrendsView<'_>) -> TrendsPage {
+    let words = view.words;
+    let DayRange { from, through } = view.filter.range;
+    let slots: Vec<CheckpointId> = match view.filter.checkpoint {
         Some(checkpoint) => vec![checkpoint],
         None => CheckpointId::ALL.to_vec(),
     };
@@ -1063,8 +1197,7 @@ fn trends_model(
         })
         .collect();
 
-    let mut rows = Vec::with_capacity(points.len());
-    for point in points {
+    for point in view.points {
         let slot = slots
             .iter()
             .position(|slot| *slot == point.checkpoint_id)
@@ -1081,17 +1214,6 @@ fn trends_model(
         if matches!(point.outcome, CheckpointOutcome::NeedsReview) {
             series[slot].unresolved.push(day);
         }
-
-        let (spo2, heart_rate, measured_at, source, status) = describe(words.text, &point.outcome);
-        rows.push(TrendRow {
-            tracking_date: point.tracking_date.to_string(),
-            checkpoint_label: checkpoint_label(words.text, point.checkpoint_id).to_string(),
-            spo2,
-            heart_rate,
-            measured_at,
-            source,
-            status,
-        });
     }
 
     let labels: Vec<String> = (0..days)
@@ -1105,30 +1227,128 @@ fn trends_model(
         .map(|day| (from + Duration::days(day as i64)).to_string())
         .collect();
 
-    let checkpoint_options = std::iter::once(CheckpointOption {
-        code: ALL_CHECKPOINTS.to_string(),
-        label: words.text.every_checkpoint.to_string(),
-        selected: checkpoint.is_none(),
-    })
-    .chain(slots.iter().map(|slot| CheckpointOption {
-        code: slot.code().to_string(),
-        label: checkpoint_label(words.text, *slot).to_string(),
-        selected: checkpoint == Some(*slot),
-    }))
-    .collect();
+    let table = values_table(
+        view.values_points,
+        view.values,
+        view.filter,
+        view.page,
+        words.text,
+    );
 
     TrendsPage {
         title: words.text.title_trends.to_string(),
         words: *words,
         signed_in: true,
-        operator,
-        form_token: session.form_token.clone(),
+        operator: view.operator,
+        form_token: view.session.form_token.clone(),
         from: from.to_string(),
         through: through.to_string(),
-        checkpoint_options,
-        rows,
+        checkpoint_code: view.filter.checkpoint_code().to_string(),
+        checkpoint_options: checkpoint_options(words.text, view.filter.checkpoint),
+        values_from: view.values.range.from.to_string(),
+        values_through: view.values.range.through.to_string(),
+        values_checkpoint_code: view.values.checkpoint_code().to_string(),
+        values_checkpoint_options: checkpoint_options(words.text, view.values.checkpoint),
+        rows: table.rows,
+        page: table.page,
+        pages: table.pages,
+        total: table.total,
+        previous_href: table.previous_href,
+        next_href: table.next_href,
+        has_previous: table.has_previous,
+        has_next: table.has_next,
         chart_data: chart_data(&series, &labels, &dates),
-        feedback,
+        feedback: view.feedback,
+    }
+}
+
+/// The options of one filter of the checkpoints.
+fn checkpoint_options(text: &Text, selected: Option<CheckpointId>) -> Vec<CheckpointOption> {
+    std::iter::once(CheckpointOption {
+        code: ALL_CHECKPOINTS.to_string(),
+        label: text.every_checkpoint.to_string(),
+        selected: selected.is_none(),
+    })
+    .chain(CheckpointId::ALL.iter().map(|slot| CheckpointOption {
+        code: slot.code().to_string(),
+        label: checkpoint_label(text, *slot).to_string(),
+        selected: selected == Some(*slot),
+    }))
+    .collect()
+}
+
+/// The rows the table of the values shows on one page, and the pages around it.
+struct ValuesTable {
+    rows: Vec<TrendRow>,
+    page: usize,
+    pages: usize,
+    total: usize,
+    previous_href: String,
+    next_href: String,
+    has_previous: bool,
+    has_next: bool,
+}
+
+/// One page of the table of the values.
+fn values_table(
+    points: &[TrendPoint],
+    values: Filter,
+    graph: Filter,
+    page: usize,
+    text: &Text,
+) -> ValuesTable {
+    let total = points.len();
+    let pages = if total == 0 {
+        1
+    } else {
+        total.div_ceil(VALUES_PER_PAGE)
+    };
+    let page = page.clamp(1, pages);
+    let first = (page - 1) * VALUES_PER_PAGE;
+    let last = (first + VALUES_PER_PAGE).min(total);
+    let rows = points
+        .get(first..last)
+        .unwrap_or(&[])
+        .iter()
+        .map(|point| trend_row(text, point))
+        .collect();
+
+    ValuesTable {
+        rows,
+        page,
+        pages,
+        total,
+        previous_href: values_href(graph, values, page.saturating_sub(1).max(1)),
+        next_href: values_href(graph, values, (page + 1).min(pages)),
+        has_previous: page > 1,
+        has_next: page < pages,
+    }
+}
+
+/// The address of one page of the values, which keeps both filters.
+fn values_href(graph: Filter, values: Filter, page: usize) -> String {
+    format!(
+        "/dashboard/trends?from={}&through={}&checkpoint={}&values_from={}&values_through={}&values_checkpoint={}&page={page}#values-heading",
+        graph.range.from,
+        graph.range.through,
+        graph.checkpoint_code(),
+        values.range.from,
+        values.range.through,
+        values.checkpoint_code(),
+    )
+}
+
+/// One row of the table of the values.
+fn trend_row(text: &Text, point: &TrendPoint) -> TrendRow {
+    let (spo2, heart_rate, measured_at, source, status) = describe(text, &point.outcome);
+    TrendRow {
+        tracking_date: point.tracking_date.to_string(),
+        checkpoint_label: checkpoint_label(text, point.checkpoint_id).to_string(),
+        spo2,
+        heart_rate,
+        measured_at,
+        source,
+        status,
     }
 }
 

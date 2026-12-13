@@ -8,6 +8,11 @@
 <section aria-labelledby="range-heading">
   <h2 id="range-heading">{{ words.text.the_range }}</h2>
   <form class="range-form" method="get" action="/dashboard/trends">
+    <!-- The filter of the values outlives a change of the range of the graphs. -->
+    <input type="hidden" name="values_from" value="{{ values_from }}" />
+    <input type="hidden" name="values_through" value="{{ values_through }}" />
+    <input type="hidden" name="values_checkpoint" value="{{ values_checkpoint_code }}" />
+    <input type="hidden" name="page" value="1" />
     <span class="field">
       <label for="from">{{ words.text.from }}</label>
       <input type="date" id="from" name="from" value="{{ from }}" />
@@ -43,6 +48,29 @@
 
 <section aria-labelledby="values-heading">
   <h2 id="values-heading">{{ words.text.the_values }}</h2>
+  <form class="range-form" method="get" action="/dashboard/trends">
+    <!-- The range of the graphs outlives a change of the filter of the values. -->
+    <input type="hidden" name="from" value="{{ from }}" />
+    <input type="hidden" name="through" value="{{ through }}" />
+    <input type="hidden" name="checkpoint" value="{{ checkpoint_code }}" />
+    <span class="field">
+      <label for="values-from">{{ words.text.from }}</label>
+      <input type="date" id="values-from" name="values_from" value="{{ values_from }}" />
+    </span>
+    <span class="field">
+      <label for="values-through">{{ words.text.through }}</label>
+      <input type="date" id="values-through" name="values_through" value="{{ values_through }}" />
+    </span>
+    <span class="field">
+      <label for="values-checkpoint">{{ words.text.checkpoint }}</label>
+      <select id="values-checkpoint" name="values_checkpoint">
+        {% for option in values_checkpoint_options %}
+        <option value="{{ option.code }}"{% if option.selected %} selected{% endif %}>{{ option.label }}</option>
+        {% endfor %}
+      </select>
+    </span>
+    <button type="submit">{{ words.text.filter_values }}</button>
+  </form>
   <div class="table-scroll">
   <table class="listing">
     <caption>{{ words.text.values_caption }}</caption>
@@ -58,6 +86,11 @@
       </tr>
     </thead>
     <tbody>
+      {% if rows.is_empty() %}
+      <tr>
+        <td colspan="7" class="empty">{{ words.text.values_empty }}</td>
+      </tr>
+      {% endif %}
       {% for row in rows %}
       <tr>
         <td>{{ row.tracking_date }}</td>
@@ -72,6 +105,20 @@
     </tbody>
   </table>
   </div>
+  <nav class="pagination" aria-label="{{ words.text.values_pages }}">
+    {% if has_previous %}
+    <a href="{{ previous_href }}" rel="prev">{{ words.text.page_previous }}</a>
+    {% else %}
+    <span aria-disabled="true">{{ words.text.page_previous }}</span>
+    {% endif %}
+    <span class="page-count">{{ words.text.page_of(page, pages) }}</span>
+    {% if has_next %}
+    <a href="{{ next_href }}" rel="next">{{ words.text.page_next }}</a>
+    {% else %}
+    <span aria-disabled="true">{{ words.text.page_next }}</span>
+    {% endif %}
+    <span class="note">{{ words.text.values_total(total) }}</span>
+  </nav>
 </section>
 
 <script type="application/json" id="trend-data">{{ chart_data|safe }}</script>

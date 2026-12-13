@@ -305,17 +305,17 @@ cargo test --test dashboard_api
 
 ## Trends
 
-The dashboard shows the trend of the checkpoints with `GET /dashboard/trends?from=&through=&checkpoint=`. The filter narrows the range of tracking days and the checkpoint, and the page answers with two graphs and a table of the exact values.
+The dashboard shows the trend of the checkpoints with `GET /dashboard/trends?from=&through=&checkpoint=`. That filter narrows the range of tracking days and the checkpoint of the graphs, and the page answers with two graphs and a table of the exact values. The table carries a filter of its own — `values_from`, `values_through` and `values_checkpoint` — and `page` walks through it, 25 rows at a time. A filter the page cannot read falls back to the filter of the graphs and says why, and the links of the pages keep both filters.
 
 | Where | What it shows |
 | --- | --- |
 | The saturation | The accepted saturation of every day, one series per checkpoint. |
 | The heart rate | The accepted heart rate of every day. |
-| The values | Every checkpoint of the range with its exact values, the moment it was measured, its source and its state. |
+| The values | Every checkpoint of its own filter with its exact values, the moment it was measured, its source and its state, 25 rows per page. |
 
 The outcome of a checkpoint comes from the same derivation the review uses, so the graphs and the review always answer the same about a checkpoint. A reading that a phone sent and a replacement that the operator entered are both values of the trend. A day whose checkpoint waits for a decision breaks the line and is marked under the day. A discarded checkpoint is a gap as well and is left out of the graphs, but it stays in the table with its state.
 
-The graphs are drawn by Chart.js 4.6.3, which ships with the backend in `backend/static/chart.umd.js` under the MIT license; the license texts are in `backend/static/CHARTJS-LICENSE.txt`. The page asks for nothing from the internet, so the graphs work on a network without one. The filter is a plain form that the backend answers, so it works without a script as well.
+The graphs are drawn by Chart.js 4.6.3, which ships with the backend in `backend/static/chart.umd.js` under the MIT license; the license texts are in `backend/static/CHARTJS-LICENSE.txt`. The page asks for nothing from the internet, so the graphs work on a network without one. Both filters are plain forms that the backend answers, and the pages of the table are plain links, so the page works without a script as well.
 
 The QR code of the pairing page is drawn by QR Code Generator 2.0.4, which ships with the backend in `backend/static/qrcode.js` under the MIT license; its license text is in `backend/static/QRCODE-GENERATOR-LICENSE.txt`.
 

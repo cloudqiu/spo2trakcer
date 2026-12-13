@@ -299,6 +299,16 @@ pub struct Text {
     pub the_values: &'static str,
     /// The caption of the values of the trends.
     pub values_caption: &'static str,
+    /// The button that applies the filter of the values.
+    pub filter_values: &'static str,
+    /// The link to the page of the values before this one.
+    pub page_previous: &'static str,
+    /// The link to the page of the values after this one.
+    pub page_next: &'static str,
+    /// The description of the navigation of the values.
+    pub values_pages: &'static str,
+    /// The note of a range of the values without a checkpoint.
+    pub values_empty: &'static str,
     /// The heading of the pairing.
     pub pairing_heading: &'static str,
     /// The paragraph that explains the pairing.
@@ -631,6 +641,28 @@ impl Text {
         }
     }
 
+    /// The position of a page of the values.
+    pub fn page_of(&self, page: impl Borrow<usize>, pages: impl Borrow<usize>) -> String {
+        let page = *page.borrow();
+        let pages = *pages.borrow();
+        match self.language {
+            Language::English => format!("Page {page} of {pages}"),
+            Language::Chinese => format!("第 {page} 页，共 {pages} 页"),
+        }
+    }
+
+    /// The number of rows the values hold.
+    pub fn values_total(&self, rows: impl Borrow<usize>) -> String {
+        let rows = *rows.borrow();
+        match self.language {
+            Language::English => match rows {
+                1 => "1 row".to_string(),
+                _ => format!("{rows} rows"),
+            },
+            Language::Chinese => format!("共 {rows} 行"),
+        }
+    }
+
     /// The note of an action that the form does not know.
     pub fn action_unknown(&self, action: &str) -> String {
         match self.language {
@@ -735,6 +767,11 @@ pub static ENGLISH: Text = Text {
     chart_fallback: "The exact values are in the table below.",
     the_values: "The values",
     values_caption: "Every checkpoint of the range with its exact values",
+    filter_values: "Filter",
+    page_previous: "Previous page",
+    page_next: "Next page",
+    values_pages: "The pages of the values",
+    values_empty: "No checkpoint falls in this range.",
     pairing_heading: "Pair a phone",
     pairing_note: "The phone reads this code under \"Pair with the backend\" in its settings. The code holds for five minutes and can be used once, so give a new code when the phone is ready.",
     pairing_noscript: "The QR code needs a script to draw it. The phone can only read a code that is drawn, so open the page in a browser that runs scripts.",
@@ -870,6 +907,11 @@ pub static CHINESE: Text = Text {
     chart_fallback: "精确数值见下表。",
     the_values: "数值",
     values_caption: "该范围内每个检查点的精确数值",
+    filter_values: "筛选",
+    page_previous: "上一页",
+    page_next: "下一页",
+    values_pages: "数值的分页",
+    values_empty: "这个范围内没有检查点。",
     pairing_heading: "配对手机",
     pairing_note: "手机在设置的“与后端配对”中读取这个二维码。二维码在五分钟内有效，且只能使用一次，所以请在手机准备好时再生成新的二维码。",
     pairing_noscript: "二维码需要脚本才能绘制。手机只能读取已经绘制出来的二维码，因此请在允许运行脚本的浏览器中打开此页面。",
