@@ -13,6 +13,7 @@ V1 tracks one person. Multiple caregivers can record readings on their own Andro
 | Reading | A manually entered pair of values for one spot measurement. It includes SpO₂ as a percentage, heart rate in beats per minute, and the measurement time. |
 | Reading revision | An immutable version of a device's reading. An edit keeps the reading ID and increments the revision number. |
 | Candidate | The current submitted revision of a reading that can represent a checkpoint. |
+| Version | One candidate of a checkpoint as the operator sees it: the same piece of data as one phone reported it. |
 | Review decision | The operator's choice to keep one candidate, discard all current candidates, or enter a replacement reading. |
 | Checkpoint outcome | The accepted reading for a checkpoint, if any. Possible states are missing, accepted, needs review, and discarded. |
 
@@ -49,6 +50,7 @@ Checkpoint IDs are stable across languages and appear in storage and API payload
 
 - The backend acknowledges an identical retry for the same reading ID and revision without inserting another candidate. A changed payload under the same ID and revision is rejected. An older revision cannot replace a newer one.
 - Distinct devices can submit candidates for the same checkpoint. Equivalent values and measurement instants can share an accepted outcome while retaining both source records. Candidates with different values or measurement instants require review. The backend never chooses between competing candidates based on upload order.
+- Two versions of the same checkpoint disagree on the fields they differ in: the saturation, the heart rate, or the measurement instant. The time zone of a reading is the context of its recorder and not a field, so two phones may report one reading in different local times without a disagreement. The dashboard lays the versions out side by side, one column per version and one row per field, and marks the fields they disagree on.
 - A review action applies to a specific snapshot of the candidates. If another submission changes that snapshot before the decision commits, require the reviewer to reload it. A later divergent submission reopens review and preserves the earlier decision in history.
 - A manual replacement includes both values and its measurement time. It has reviewer attribution and appears in trends under that checkpoint. A discard decision preserves the submitted revisions and yields a gap in the combined trend.
 

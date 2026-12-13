@@ -242,8 +242,10 @@ values. The backend keeps both and asks the operator to decide.
 ### 5.2 The checkpoint waits for a decision
 
 Open "Pending reviews" in the dashboard. The checkpoint of yesterday is
-there, and its page shows both readings side by side with their source, their
-values and the moment they were measured.
+there, and the list names the versions that wait with their source and their
+values. Open the review: the page lays every version of that piece of data side
+by side, one column per version and one row per field, and marks the fields the
+versions disagree on.
 
 ### 5.3 The three decisions
 
@@ -251,7 +253,7 @@ Use three different days, and make the phones disagree on each of them.
 
 | Decision | What to press | What to expect |
 | --- | --- | --- |
-| Keep one reading | "Keep the reading of Phone A" | The page says "The accepted reading is 96 and 70 at ...". The trends show the kept value, the source is the phone and the state is `accepted`. |
+| Keep one version | Pick the version of Phone A and press "Keep the chosen version" | The page says "The accepted reading is 96 and 70 at ...". The trends show the kept value, the source is the phone and the state is `accepted`. |
 | Discard the readings | "Look at the discard before doing it", then the discard | The page says "The readings were discarded. They stay visible in the history." The trends leave that day out and the line of the graph breaks at it. The state is `discarded`. |
 | Enter a replacement | "Enter the replacement", fill in 95 and 72 and the moment | The trends show 95 and 72 for that day, the source is "manual" and the state is `accepted`. |
 
@@ -351,7 +353,7 @@ automated run.
 | 8 | The reading survives a restart of the phone | "Today" after the restart | | |
 | 9 | The reading arrives when the backend is back | The counter and the trends | | |
 | 10 | Two phones disagree and the checkpoint waits | "Pending reviews" | | |
-| 11 | A reading is kept | "Keep the reading of ..." and the trends | | |
+| 11 | A version is kept | "Keep the chosen version" and the trends | | |
 | 12 | The readings are discarded | The discard and the gap in the graph | | |
 | 13 | A replacement is entered | "Enter the replacement" and the trends | | |
 | 14 | A repeated upload adds no duplicate | Two phones with one value | | |

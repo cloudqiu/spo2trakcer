@@ -107,10 +107,52 @@ impl Measurement {
     /// The entered zone and offset are the recorder's context and do not affect the
     /// comparison, so two phones may report one reading in different local times.
     pub fn same_reading_as(&self, other: &Measurement) -> bool {
-        self.spo2 == other.spo2
-            && self.heart_rate == other.heart_rate
-            && self.measured_at == other.measured_at
+        self.difference_from(other).is_none()
     }
+
+    /// Whether this reading and another differ in the given field.
+    pub fn differs_in(&self, field: ReadingField, other: &Measurement) -> bool {
+        match field {
+            ReadingField::Saturation => self.spo2 != other.spo2,
+            ReadingField::HeartRate => self.heart_rate != other.heart_rate,
+            ReadingField::Instant => self.measured_at != other.measured_at,
+        }
+    }
+
+    /// The field where this reading and another differ, if they differ at all.
+    ///
+    /// The fields are the ones the operator compares, so the order of them is the
+    /// order the pages show them in.
+    pub fn difference_from(&self, other: &Measurement) -> Option<ReadingField> {
+        ReadingField::ALL
+            .into_iter()
+            .find(|field| self.differs_in(*field, other))
+    }
+}
+
+/// A field of a reading.
+///
+/// The fields are what two versions of the same reading can disagree about: the
+/// saturation, the heart rate, and the instant the reading was taken at. The time
+/// zone a reading was entered with is the context of the recorder and not a field,
+/// so two phones may report one reading in different local times.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ReadingField {
+    /// The saturation of the reading.
+    Saturation,
+    /// The heart rate of the reading.
+    HeartRate,
+    /// The instant the reading was taken at.
+    Instant,
+}
+
+impl ReadingField {
+    /// Every field of a reading.
+    pub const ALL: [ReadingField; 3] = [
+        ReadingField::Saturation,
+        ReadingField::HeartRate,
+        ReadingField::Instant,
+    ];
 }
 
 /// Why a measurement was rejected.
@@ -214,6 +256,49 @@ mod tests {
 
         assert!(shanghai.same_reading_as(&same_instant_other_zone));
         assert!(!shanghai.same_reading_as(&other_values));
+    }
+
+    #[test]
+    fn names_the_field_two_readings_differ_in() {
+        let first = measurement_at("2026-12-06T16:20:00Z", 480).expect("a valid measurement");
+        let other_saturation = Measurement::new(
+            SpO2::new(96.5).unwrap(),
+            HeartRate::new(67).unwrap(),
+            Utc.with_ymd_and_hms(2026, 12, 6, 16, 20, 0).unwrap(),
+            Tz::Asia__Shanghai,
+            480,
+        )
+        .expect("a valid measurement");
+        let other_heart_rate = Measurement::new(
+            SpO2::new(97.5).unwrap(),
+            HeartRate::new(70).unwrap(),
+            Utc.with_ymd_and_hms(2026, 12, 6, 16, 20, 0).unwrap(),
+            Tz::Asia__Shanghai,
+            480,
+        )
+        .expect("a valid measurement");
+        let other_instant = Measurement::new(
+            SpO2::new(97.5).unwrap(),
+            HeartRate::new(67).unwrap(),
+            Utc.with_ymd_and_hms(2026, 12, 6, 16, 25, 0).unwrap(),
+            Tz::Asia__Shanghai,
+            480,
+        )
+        .expect("a valid measurement");
+
+        assert_eq!(
+            first.difference_from(&other_saturation),
+            Some(ReadingField::Saturation)
+        );
+        assert_eq!(
+            first.difference_from(&other_heart_rate),
+            Some(ReadingField::HeartRate)
+        );
+        assert_eq!(
+            first.difference_from(&other_instant),
+            Some(ReadingField::Instant)
+        );
+        assert_eq!(first.difference_from(&first), None);
     }
 
     #[test]

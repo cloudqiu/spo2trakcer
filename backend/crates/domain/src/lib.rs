@@ -14,7 +14,7 @@ pub mod subject;
 
 pub use checkpoint::{CheckpointId, CheckpointKey};
 pub use ingestion::{KnownReading, Rejection, RevisionOutcome, StoredRevision};
-pub use measurement::{HeartRate, Measurement, MeasurementError, SpO2};
+pub use measurement::{HeartRate, Measurement, MeasurementError, ReadingField, SpO2};
 pub use pairing::{
     ClaimDecision, ClaimRefusal, DeviceOperation, DevicePrivilege, KnownDevice, PairingCode,
     PairingQr, PAIRING_CODE_LIFETIME_SECONDS, PAIRING_QR_VERSION,

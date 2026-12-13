@@ -270,14 +270,16 @@ The dashboard is the operator's side of the review. It is a set of pages that th
 | Path | Page |
 | --- | --- |
 | `GET /dashboard/review` | The checkpoints that wait for a decision, with a range of tracking dates. |
-| `GET /dashboard/review/{checkpoint_record_id}` | One checkpoint with its candidates, its decisions and its three actions. |
+| `GET /dashboard/review/{checkpoint_record_id}` | One checkpoint with its versions side by side, its decisions and its three actions. |
 | `GET /dashboard/review/{checkpoint_record_id}/discard` | The confirmation of a discard, before anything is written. |
 | `GET /dashboard/pairing` | The pairing code of the contract, drawn as a QR code for a phone. |
 | `POST /dashboard/sign-in` | The sign-in form. |
 
-The candidate table puts the readings side by side: the source of each reading, its saturation and heart rate, the moment it was measured in the time zone it was entered with, the moment the backend received it and the revision number. A reading that arrived after the last decision is marked, so the reviewer sees why the checkpoint asked again.
+The page of a checkpoint lays every version of that piece of data side by side: one column per version and one row per field — the saturation, the heart rate, the moment it was measured, the moment the backend received it and the revision number. The version is headed by the phone it came from, and a version that arrived after the last decision is marked, so the reviewer sees why the checkpoint asked again.
 
-The operator resolves a checkpoint with one of three actions: keep one of the readings, enter a replacement, or discard all of them. Discarding asks first, and the confirmation names the checkpoint, its day and the values it discards. The readings stay in the history of the checkpoint and in the database; the checkpoint itself becomes a gap.
+The fields the versions disagree on are marked in the row, and a version whose value stands out — one that fewer than half of the versions share — is marked in its cell. The operator picks the version that is right with a radio button and keeps it with one button; the other versions stay in the history of the checkpoint. The list of the checkpoints that wait names the versions of every one of them with their source and their values, so the operator sees what conflicts before opening the page.
+
+The operator resolves a checkpoint with one of three actions: keep one of the versions, enter a replacement, or discard all of them. Discarding asks first, and the confirmation names the checkpoint, its day and the values it discards. The readings stay in the history of the checkpoint and in the database; the checkpoint itself becomes a gap.
 
 Every decision names the review version the page was loaded with. A decision against a page that went out of date is refused with a page that explains it and shows the readings again, so the operator decides again on the current state. The history of a checkpoint shows the decisions with their reviewer, their moment and the values they acted on.
 

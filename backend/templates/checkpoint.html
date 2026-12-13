@@ -41,66 +41,82 @@
   {% endif %}
 </section>
 
-<section aria-labelledby="readings-heading">
-  <h2 id="readings-heading">The readings that arrived</h2>
-  {% if candidates.is_empty() %}
+<section aria-labelledby="versions-heading">
+  <h2 id="versions-heading">The versions of this checkpoint</h2>
+  <p>
+    Every version of the same piece of data stands side by side: one column per version and
+    one row per field. The fields the versions disagree on are marked, and a version whose
+    value stands out is marked as well.
+  </p>
+  {% if versions.is_empty() %}
   <p class="empty">No reading arrived for this checkpoint.</p>
   {% else %}
-  <div class="table-scroll">
-  <table class="listing">
-    <caption>The readings of this checkpoint, side by side</caption>
-    <thead>
-      <tr>
-        <th scope="col">Source</th>
-        <th scope="col">SpO₂</th>
-        <th scope="col">Heart rate</th>
-        <th scope="col">Measured at</th>
-        <th scope="col">Received at</th>
-        <th scope="col">Revision</th>
-        <th scope="col">Decision</th>
-      </tr>
-    </thead>
-    <tbody>
-      {% for candidate in candidates %}
-      <tr>
-        <td>
-          {{ candidate.source_label }}
-          {% if candidate.arrived_later %}
-          <span class="note">arrived after the last decision</span>
-          {% endif %}
-        </td>
-        <td>{{ candidate.spo2 }}</td>
-        <td>{{ candidate.heart_rate }}</td>
-        <td>{{ candidate.measured_at }}</td>
-        <td>{{ candidate.recorded_at }}</td>
-        <td>{{ candidate.revision }}</td>
-        <td>
-          {% if candidate.kept %}
-          kept
-          {% endif %}
-        </td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-  </div>
+  <form method="post" action="/dashboard/review/{{ record_id }}/decide" class="compare-form">
+    <input type="hidden" name="csrf_token" value="{{ form_token }}" />
+    <input type="hidden" name="expected_review_version" value="{{ review_version }}" />
+    <input type="hidden" name="action" value="keep_candidate" />
+    <div class="table-scroll">
+    <table class="listing compare">
+      <caption>The versions of {{ checkpoint_label }} on {{ tracking_date }}, side by side</caption>
+      <thead>
+        <tr>
+          <th scope="col">The field</th>
+          {% for version in versions %}
+          <th scope="col" class="version">
+            <span class="version-number">Version {{ version.number }}</span>
+            <span class="version-source">{{ version.source_label }}</span>
+            {% if version.kept %}
+            <span class="badge">kept</span>
+            {% endif %}
+            {% if version.arrived_later %}
+            <span class="note">arrived after the last decision</span>
+            {% endif %}
+            {% if needs_review %}
+            <label class="pick">
+              <input type="radio" name="candidate_id" value="{{ version.candidate_id }}" aria-label="Keep this version of {{ version.source_label }}"{% if version.kept %} checked{% endif %} required />
+              <span>Keep this version</span>
+            </label>
+            {% endif %}
+          </th>
+          {% endfor %}
+        </tr>
+      </thead>
+      <tbody>
+        {% for field in fields %}
+        <tr{% if field.disagrees %} class="disagrees"{% endif %}>
+          <th scope="row">
+            {{ field.label }}
+            {% if field.disagrees %}
+            <span class="note">the versions disagree</span>
+            {% endif %}
+          </th>
+          {% for cell in field.cells %}
+          <td{% if cell.different %} class="different"{% endif %}>
+            <span class="value">{{ cell.text }}</span>
+            {% if !cell.note.is_empty() %}
+            <span class="note">{{ cell.note }}</span>
+            {% endif %}
+          </td>
+          {% endfor %}
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    {% if needs_review %}
+    <p class="pick-hint">
+      Pick the version that is right and keep it. It becomes the reading of the checkpoint,
+      and the other versions stay in the history.
+    </p>
+    <button type="submit">Keep the chosen version</button>
+    {% endif %}
+  </form>
   {% endif %}
 </section>
 
 {% if needs_review %}
 <section aria-labelledby="actions-heading">
-  <h2 id="actions-heading">Decide</h2>
-
-  <h3>Keep one of the readings</h3>
-  {% for candidate in candidates %}
-  <form method="post" action="/dashboard/review/{{ record_id }}/decide" class="inline-form">
-    <input type="hidden" name="csrf_token" value="{{ form_token }}" />
-    <input type="hidden" name="expected_review_version" value="{{ review_version }}" />
-    <input type="hidden" name="action" value="keep_candidate" />
-    <input type="hidden" name="candidate_id" value="{{ candidate.candidate_id }}" />
-    <button type="submit">Keep the reading of {{ candidate.source_label }}</button>
-  </form>
-  {% endfor %}
+  <h2 id="actions-heading">The other decisions</h2>
 
   <h3>Enter a replacement</h3>
   <form method="post" action="/dashboard/review/{{ record_id }}/decide" class="stacked-form">

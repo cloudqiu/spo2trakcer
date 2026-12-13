@@ -30,6 +30,7 @@ const USERNAME: &str = "operator";
 const FINGERPRINT: &str = "RBNvo1WzZ4oRRq0W9-hknpT7T8If536DEMBg9hyq_4o";
 const FIRST_READING: &str = "30000000-0000-4000-8000-000000000001";
 const SECOND_READING: &str = "30000000-0000-4000-8000-000000000002";
+const THIRD_READING: &str = "30000000-0000-4000-8000-000000000003";
 const TRACKING_DATE: &str = "2026-12-06";
 
 /// The service with the dashboard and the versioned API.
@@ -255,6 +256,11 @@ async fn conflict(app: &Router, cookie: &str, token: &str) -> String {
     let (status, _) = upload(app, &second, vec![revision(SECOND_READING, 1, 96.5, 67)]).await;
     assert_eq!(status, StatusCode::OK);
 
+    waiting_checkpoint(app, cookie).await
+}
+
+/// The checkpoint that waits for a decision.
+async fn waiting_checkpoint(app: &Router, cookie: &str) -> String {
     let response = app
         .clone()
         .oneshot(
@@ -275,6 +281,22 @@ async fn conflict(app: &Router, cookie: &str, token: &str) -> String {
         .as_str()
         .expect("a checkpoint record")
         .to_string()
+}
+
+/// Three phones: two of them agree and the third one stands out.
+async fn three_versions(app: &Router, cookie: &str, token: &str) -> String {
+    let first = pair(app, cookie, token, "Caregiver phone A").await;
+    let second = pair(app, cookie, token, "Caregiver phone B").await;
+    let third = pair(app, cookie, token, "Caregiver phone C").await;
+
+    let (status, _) = upload(app, &first, vec![revision(FIRST_READING, 1, 97.5, 67)]).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = upload(app, &second, vec![revision(SECOND_READING, 1, 97.5, 67)]).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = upload(app, &third, vec![revision(THIRD_READING, 1, 96.5, 67)]).await;
+    assert_eq!(status, StatusCode::OK);
+
+    waiting_checkpoint(app, cookie).await
 }
 
 /// Loads a page of the dashboard.
@@ -334,6 +356,32 @@ async fn post_form(
         String::from_utf8(body.to_vec()).expect("the page is text"),
         location,
     )
+}
+
+/// Reads the values of every radio of a group of a page.
+fn radios(html: &str, name: &str) -> Vec<String> {
+    let marker = format!("name=\"{name}\" value=\"");
+    let mut values = Vec::new();
+    let mut rest = html;
+
+    while let Some(start) = rest.find(&marker) {
+        rest = &rest[start + marker.len()..];
+        let end = rest
+            .find('\"')
+            .unwrap_or_else(|| panic!("the value of the radio ends"));
+        values.push(rest[..end].to_string());
+        rest = &rest[end..];
+    }
+
+    values
+}
+
+/// Reads the cell of the comparison whose value stands out.
+fn marked_cell(html: &str) -> Option<String> {
+    let marker = "class=\"different\"";
+    let start = html.find(marker)? + marker.len();
+    let end = start + html[start..].find("</td>")?;
+    Some(html[start..end].to_string())
 }
 
 /// Reads the value of a hidden field of a page.
@@ -444,6 +492,145 @@ async fn the_checkpoint_page_shows_the_readings_side_by_side() {
     assert!(
         body.contains("Waiting for a decision"),
         "the state of the checkpoint is shown"
+    );
+}
+
+#[tokio::test]
+async fn the_checkpoint_page_lays_out_every_version_side_by_side() {
+    let (app, _) = harness().await;
+    let (api_cookie, api_token) = api_sign_in(&app).await;
+    let record_id = conflict(&app, &api_cookie, &api_token).await;
+    let cookie = dashboard_sign_in(&app).await;
+
+    let (status, body) = page(&app, &cookie, &format!("/dashboard/review/{record_id}")).await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body.matches("class=\"version\"").count(),
+        2,
+        "every version has a column of its own"
+    );
+    assert!(body.contains("Version 1"), "the versions are numbered");
+    assert!(body.contains("Version 2"), "the versions are numbered");
+    assert!(
+        body.contains("Caregiver phone A"),
+        "the first source heads its column"
+    );
+    assert!(
+        body.contains("Caregiver phone B"),
+        "the second source heads its column"
+    );
+    assert!(
+        body.contains("97.5 %") && body.contains("96.5 %"),
+        "the values of both versions stand in the row of the saturation"
+    );
+    assert!(
+        body.contains("the versions disagree"),
+        "the field the versions disagree on is marked"
+    );
+    assert!(
+        body.contains("67 bpm"),
+        "the heart rate of every version stands in its row"
+    );
+}
+
+#[tokio::test]
+async fn the_operator_picks_one_version_and_resolves_the_conflict() {
+    let (app, pool) = harness().await;
+    let (api_cookie, api_token) = api_sign_in(&app).await;
+    let record_id = conflict(&app, &api_cookie, &api_token).await;
+    let cookie = dashboard_sign_in(&app).await;
+
+    let (_, body) = page(&app, &cookie, &format!("/dashboard/review/{record_id}")).await;
+    let token = hidden(&body, "csrf_token");
+    let version = hidden(&body, "expected_review_version");
+    let candidates = radios(&body, "candidate_id");
+    assert_eq!(candidates.len(), 2, "every version can be picked");
+
+    let (status, _, location) = post_form(
+        &app,
+        &cookie,
+        &format!("/dashboard/review/{record_id}/decide"),
+        &[
+            ("csrf_token", &token),
+            ("expected_review_version", &version),
+            ("action", "keep_candidate"),
+            ("candidate_id", &candidates[1]),
+        ],
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(
+        location,
+        Some(format!("/dashboard/review/{record_id}?result=kept"))
+    );
+
+    let decisions: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM review_decisions")
+        .fetch_one(&pool)
+        .await
+        .expect("the decisions can be counted");
+    assert_eq!(decisions, 1, "the decision is written down");
+
+    let (_, body) = page(&app, &cookie, &format!("/dashboard/review/{record_id}")).await;
+    assert!(
+        body.contains("The accepted reading is 96.5 %"),
+        "the picked version is the reading of the checkpoint"
+    );
+    assert!(
+        body.contains("Kept the reading of Caregiver phone B"),
+        "the history names the version that was picked"
+    );
+}
+
+#[tokio::test]
+async fn the_pending_list_names_the_versions_that_wait() {
+    let (app, _) = harness().await;
+    let (api_cookie, api_token) = api_sign_in(&app).await;
+    conflict(&app, &api_cookie, &api_token).await;
+    let cookie = dashboard_sign_in(&app).await;
+
+    let (status, body) = page(
+        &app,
+        &cookie,
+        &format!("/dashboard/review?from={TRACKING_DATE}&through={TRACKING_DATE}"),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        body.contains("Caregiver phone A") && body.contains("Caregiver phone B"),
+        "the list names the sources of the versions"
+    );
+    assert!(
+        body.contains("97.5 %") && body.contains("96.5 %"),
+        "the list shows the values that wait"
+    );
+}
+
+#[tokio::test]
+async fn the_version_that_stands_out_is_marked() {
+    let (app, _) = harness().await;
+    let (api_cookie, api_token) = api_sign_in(&app).await;
+    let record_id = three_versions(&app, &api_cookie, &api_token).await;
+    let cookie = dashboard_sign_in(&app).await;
+
+    let (status, body) = page(&app, &cookie, &format!("/dashboard/review/{record_id}")).await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body.matches("class=\"version\"").count(),
+        3,
+        "every version has a column of its own"
+    );
+    let marked = marked_cell(&body).expect("the version that stands out is marked");
+    assert!(
+        marked.contains("96.5 %"),
+        "the version with the value of its own is the marked one"
+    );
+    assert!(
+        !marked.contains("97.5 %"),
+        "the versions that agree are not marked"
     );
 }
 

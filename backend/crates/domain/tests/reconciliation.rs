@@ -9,7 +9,7 @@ use chrono_tz::Tz;
 use uuid::Uuid;
 
 use spo2_tracker_domain::checkpoint::{CheckpointId, CheckpointKey};
-use spo2_tracker_domain::measurement::{HeartRate, Measurement, SpO2};
+use spo2_tracker_domain::measurement::{HeartRate, Measurement, ReadingField, SpO2};
 use spo2_tracker_domain::reconciliation::{
     AcceptedSource, Candidate, Checkpoint, CheckpointOutcome, IgnoredReason, OutcomeStatus,
     ReviewDecision, ReviewError, ReviewSelection, ReviewVersion, SubmissionOutcome,
@@ -595,6 +595,103 @@ fn a_later_candidate_reopens_the_review() {
     );
 
     assert_eq!(checkpoint.outcome().status(), OutcomeStatus::NeedsReview);
+}
+
+#[test]
+fn the_fields_the_versions_disagree_on_are_named() {
+    let mut checkpoint = Checkpoint::new(key());
+    checkpoint.submit(candidate(
+        0x3000_0000_0000_4000_8000_0000_0000_0001,
+        0x2000_0000_0000_4000_8000_0000_0000_0001,
+        1,
+        measurement(97.0, 88, 30),
+    ));
+    checkpoint.submit(candidate(
+        0x3000_0000_0000_4000_8000_0000_0000_0002,
+        0x2000_0000_0000_4000_8000_0000_0000_0002,
+        1,
+        measurement(98.0, 88, 30),
+    ));
+
+    assert_eq!(checkpoint.disagreements(), vec![ReadingField::Saturation]);
+}
+
+#[test]
+fn versions_that_agree_disagree_on_nothing() {
+    let mut checkpoint = Checkpoint::new(key());
+    checkpoint.submit(candidate(
+        0x3000_0000_0000_4000_8000_0000_0000_0001,
+        0x2000_0000_0000_4000_8000_0000_0000_0001,
+        1,
+        measurement(97.0, 88, 30),
+    ));
+    checkpoint.submit(candidate(
+        0x3000_0000_0000_4000_8000_0000_0000_0002,
+        0x2000_0000_0000_4000_8000_0000_0000_0002,
+        1,
+        measurement(97.0, 88, 30),
+    ));
+
+    assert!(checkpoint.disagreements().is_empty());
+}
+
+#[test]
+fn a_checkpoint_without_candidates_disagrees_on_nothing() {
+    let checkpoint = Checkpoint::new(key());
+
+    assert!(checkpoint.disagreements().is_empty());
+}
+
+#[test]
+fn with_two_versions_neither_of_them_stands_out() {
+    let mut checkpoint = Checkpoint::new(key());
+    checkpoint.submit(candidate(
+        0x3000_0000_0000_4000_8000_0000_0000_0001,
+        0x2000_0000_0000_4000_8000_0000_0000_0001,
+        1,
+        measurement(97.0, 88, 30),
+    ));
+    checkpoint.submit(candidate(
+        0x3000_0000_0000_4000_8000_0000_0000_0002,
+        0x2000_0000_0000_4000_8000_0000_0000_0002,
+        1,
+        measurement(98.0, 84, 35),
+    ));
+
+    for candidate in checkpoint.candidates() {
+        assert!(checkpoint.minority_fields(candidate).is_empty());
+    }
+}
+
+#[test]
+fn with_three_versions_the_one_that_stands_out_is_marked() {
+    let mut checkpoint = Checkpoint::new(key());
+    checkpoint.submit(candidate(
+        0x3000_0000_0000_4000_8000_0000_0000_0001,
+        0x2000_0000_0000_4000_8000_0000_0000_0001,
+        1,
+        measurement(97.0, 88, 30),
+    ));
+    checkpoint.submit(candidate(
+        0x3000_0000_0000_4000_8000_0000_0000_0002,
+        0x2000_0000_0000_4000_8000_0000_0000_0002,
+        1,
+        measurement(97.0, 88, 30),
+    ));
+    checkpoint.submit(candidate(
+        0x3000_0000_0000_4000_8000_0000_0000_0003,
+        0x2000_0000_0000_4000_8000_0000_0000_0003,
+        1,
+        measurement(95.0, 88, 30),
+    ));
+
+    let candidates = checkpoint.candidates();
+    assert!(checkpoint.minority_fields(&candidates[0]).is_empty());
+    assert!(checkpoint.minority_fields(&candidates[1]).is_empty());
+    assert_eq!(
+        checkpoint.minority_fields(&candidates[2]),
+        vec![ReadingField::Saturation]
+    );
 }
 
 #[test]

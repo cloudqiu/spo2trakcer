@@ -29,7 +29,7 @@
     <tr>
       <th scope="col">Tracking date</th>
       <th scope="col">Checkpoint</th>
-      <th scope="col">Readings</th>
+      <th scope="col">The versions that wait</th>
       <th scope="col">Review</th>
     </tr>
   </thead>
@@ -38,7 +38,16 @@
     <tr>
       <td>{{ conflict.tracking_date }}</td>
       <td>{{ conflict.checkpoint_label }}</td>
-      <td>{{ conflict.candidate_count }}</td>
+      <td>
+        <ul class="version-list">
+          {% for version in conflict.versions %}
+          <li>
+            <span class="version-source">{{ version.source_label }}</span>
+            {{ version.spo2 }}, {{ version.heart_rate }}
+          </li>
+          {% endfor %}
+        </ul>
+      </td>
       <td><a href="/dashboard/review/{{ conflict.record_id }}">Open the review</a></td>
     </tr>
     {% endfor %}

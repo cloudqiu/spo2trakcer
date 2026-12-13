@@ -9,7 +9,7 @@ use chrono::{DateTime, NaiveDate, Utc};
 use uuid::Uuid;
 
 use spo2_tracker_domain::checkpoint::CheckpointId;
-use spo2_tracker_domain::measurement::Measurement;
+use spo2_tracker_domain::measurement::{Measurement, ReadingField};
 use spo2_tracker_domain::reconciliation::{
     AcceptedSource, Candidate, Checkpoint, CheckpointOutcome, OutcomeStatus,
     ReviewError as DomainReviewError, ReviewSelection, ReviewVersion,
@@ -68,6 +68,17 @@ pub struct ConflictSummary {
     pub tracking_date: NaiveDate,
     pub checkpoint_id: CheckpointId,
     pub candidate_count: usize,
+    /// The versions of the checkpoint that wait for the decision.
+    pub versions: Vec<ConflictVersion>,
+}
+
+/// One version of a checkpoint that waits for a decision.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ConflictVersion {
+    pub device_label: String,
+    pub reading_id: Uuid,
+    pub revision: u32,
+    pub measurement: Measurement,
 }
 
 /// One candidate of a checkpoint.
@@ -83,6 +94,8 @@ pub struct CandidateView {
     pub recorded_at: DateTime<Utc>,
     /// Whether the revision arrived after the last decision.
     pub arrived_later: bool,
+    /// The fields where this version holds a value that stands out.
+    pub minority: Vec<ReadingField>,
 }
 
 /// The outcome of a checkpoint.
@@ -119,6 +132,8 @@ pub struct CheckpointView {
     pub checkpoint_id: CheckpointId,
     pub review_version: String,
     pub candidates: Vec<CandidateView>,
+    /// The fields the versions of the checkpoint disagree on.
+    pub disagreements: Vec<ReadingField>,
     pub outcome: OutcomeView,
     pub decisions: Vec<DecisionView>,
     /// The readings that were discarded; they stay visible in the history.
@@ -191,11 +206,25 @@ impl<S: ReviewStore> Review<S> {
             if checkpoint.outcome().status() != OutcomeStatus::NeedsReview {
                 continue;
             }
+            let versions = stored
+                .candidates
+                .iter()
+                .map(|candidate| {
+                    Ok(ConflictVersion {
+                        device_label: candidate.device_label.clone(),
+                        reading_id: parse_uuid(&candidate.reading_id)?,
+                        revision: candidate.revision,
+                        measurement: candidate.measurement,
+                    })
+                })
+                .collect::<Result<Vec<ConflictVersion>, ReviewError>>()?;
+
             conflicts.push(ConflictSummary {
                 checkpoint_record_id: parse_uuid(&stored.checkpoint_record_id)?,
                 tracking_date: stored.tracking_date,
                 checkpoint_id: parse_checkpoint(&stored.checkpoint_id)?,
                 candidate_count: stored.candidates.len(),
+                versions,
             });
         }
 
@@ -397,6 +426,12 @@ fn checkpoint_view(stored: StoredCheckpoint) -> Result<CheckpointView, ReviewErr
         .iter()
         .map(|candidate| {
             let reading_id = parse_uuid(&candidate.reading_id)?;
+            let minority = checkpoint
+                .candidates()
+                .iter()
+                .find(|domain| domain.reading_id() == reading_id)
+                .map(|domain| checkpoint.minority_fields(domain))
+                .unwrap_or_default();
             Ok(CandidateView {
                 candidate_id: candidate_id(&parse_uuid(&candidate.device_id)?, &reading_id),
                 device_id: parse_uuid(&candidate.device_id)?,
@@ -406,6 +441,7 @@ fn checkpoint_view(stored: StoredCheckpoint) -> Result<CheckpointView, ReviewErr
                 measurement: candidate.measurement,
                 recorded_at: candidate.recorded_at,
                 arrived_later: later.iter().any(|later| later.reading_id() == reading_id),
+                minority,
             })
         })
         .collect::<Result<Vec<CandidateView>, ReviewError>>()?;
@@ -432,6 +468,7 @@ fn checkpoint_view(stored: StoredCheckpoint) -> Result<CheckpointView, ReviewErr
         checkpoint_id: parse_checkpoint(&stored.checkpoint_id)?,
         review_version: version_token(stored.review_version),
         candidates,
+        disagreements: checkpoint.disagreements(),
         outcome,
         decisions,
         discarded: stored.discarded.clone(),

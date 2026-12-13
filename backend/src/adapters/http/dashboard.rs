@@ -27,12 +27,12 @@ use crate::application::auth;
 use crate::application::ingestion::MeasurementRequest;
 use crate::application::pairing::Pairing;
 use crate::application::review::{
-    parse_version_token, CheckpointView, Review, ReviewError, Reviewer, SelectionRequest,
-    SelectionView,
+    parse_version_token, CandidateView, CheckpointView, Review, ReviewError, Reviewer,
+    SelectionRequest, SelectionView,
 };
 use crate::application::trends::{TrendError, TrendPoint, Trends, MAXIMUM_RANGE_DAYS};
 use spo2_tracker_domain::checkpoint::CheckpointId;
-use spo2_tracker_domain::measurement::Measurement;
+use spo2_tracker_domain::measurement::{Measurement, ReadingField};
 use spo2_tracker_domain::reconciliation::{AcceptedSource, CheckpointOutcome, OutcomeStatus};
 
 /// The stylesheet of the dashboard.
@@ -180,7 +180,15 @@ struct PendingRow {
     record_id: String,
     tracking_date: String,
     checkpoint_label: &'static str,
-    candidate_count: usize,
+    /// The versions of the checkpoint that wait for the decision.
+    versions: Vec<PendingVersion>,
+}
+
+/// One version of a checkpoint of the pending list.
+struct PendingVersion {
+    source_label: String,
+    spo2: String,
+    heart_rate: String,
 }
 
 /// The page of one checkpoint.
@@ -203,7 +211,8 @@ struct CheckpointPage {
     accepted_spo2: String,
     accepted_heart_rate: String,
     accepted_measured_at: String,
-    candidates: Vec<CandidateRow>,
+    versions: Vec<VersionColumn>,
+    fields: Vec<CompareField>,
     decisions: Vec<DecisionRow>,
     discarded: Vec<ReadingRow>,
     zone: String,
@@ -212,17 +221,40 @@ struct CheckpointPage {
     feedback: String,
 }
 
+/// One version of a checkpoint, as a column of the comparison.
+struct VersionColumn {
+    candidate_id: String,
+    /// The number of the version, so the operator can name it.
+    number: usize,
+    source_label: String,
+    /// The last decision kept this version.
+    kept: bool,
+    arrived_later: bool,
+}
+
+/// One field of a reading, as a row of the comparison.
+struct CompareField {
+    label: &'static str,
+    /// The versions disagree on this field.
+    disagrees: bool,
+    /// The value of the field in every version, in the order of the versions.
+    cells: Vec<CompareCell>,
+}
+
+/// The value of a field in one version.
+struct CompareCell {
+    text: String,
+    note: String,
+    /// The version stands out with this value.
+    different: bool,
+}
+
 /// One reading of a checkpoint.
 struct CandidateRow {
-    candidate_id: String,
     source_label: String,
     spo2: String,
     heart_rate: String,
     measured_at: String,
-    recorded_at: String,
-    revision: u32,
-    arrived_later: bool,
-    kept: bool,
 }
 
 /// One decision of the operator.
@@ -511,7 +543,18 @@ async fn pending(
             record_id: conflict.checkpoint_record_id.to_string(),
             tracking_date: conflict.tracking_date.to_string(),
             checkpoint_label: checkpoint_label(conflict.checkpoint_id),
-            candidate_count: conflict.candidate_count,
+            versions: conflict
+                .versions
+                .iter()
+                .map(|version| PendingVersion {
+                    source_label: version.device_label.clone(),
+                    spo2: format!("{} %", version.measurement.spo2().percent()),
+                    heart_rate: format!(
+                        "{} bpm",
+                        version.measurement.heart_rate().beats_per_minute()
+                    ),
+                })
+                .collect(),
         })
         .collect::<Vec<_>>();
 
@@ -1151,11 +1194,7 @@ async fn render_discard(
         checkpoint_label: checkpoint_label(view.checkpoint_id),
         review_version: view.review_version.clone(),
         candidate_count: view.candidates.len(),
-        candidates: view
-            .candidates
-            .iter()
-            .map(|candidate| candidate_row(candidate, kept_candidate(&view)))
-            .collect(),
+        candidates: view.candidates.iter().map(candidate_row).collect(),
         feedback,
     };
     html_status(status, &model)
@@ -1172,11 +1211,8 @@ fn checkpoint_model(
     feedback: String,
 ) -> CheckpointPage {
     let kept = kept_candidate(view);
-    let candidates = view
-        .candidates
-        .iter()
-        .map(|candidate| candidate_row(candidate, kept))
-        .collect();
+    let versions = versions(view, kept);
+    let fields = comparison(view);
 
     let decisions = view
         .decisions
@@ -1222,7 +1258,8 @@ fn checkpoint_model(
             .as_ref()
             .map(|reading| format_measurement(*reading))
             .unwrap_or_default(),
-        candidates,
+        versions,
+        fields,
         decisions,
         discarded: view.discarded.iter().map(reading_row).collect(),
         zone,
@@ -1232,13 +1269,112 @@ fn checkpoint_model(
     }
 }
 
+/// The versions of a checkpoint, as the columns of the comparison.
+///
+/// The columns keep the order of the candidates, so the cells of every field line up
+/// with the version they belong to.
+fn versions(view: &CheckpointView, kept: Option<Uuid>) -> Vec<VersionColumn> {
+    view.candidates
+        .iter()
+        .enumerate()
+        .map(|(index, candidate)| VersionColumn {
+            candidate_id: candidate.candidate_id.to_string(),
+            number: index + 1,
+            source_label: candidate.device_label.clone(),
+            kept: kept == Some(candidate.candidate_id),
+            arrived_later: candidate.arrived_later,
+        })
+        .collect()
+}
+
+/// The fields of a reading, as the rows of the comparison.
+///
+/// The rows are the fields of one piece of data and the columns are its versions, so
+/// the versions of that piece of data stand side by side. The fields the versions
+/// disagree on are marked, and a version whose value stands out is marked as well.
+fn comparison(view: &CheckpointView) -> Vec<CompareField> {
+    vec![
+        compare_field(
+            "Saturation",
+            Some(ReadingField::Saturation),
+            view,
+            |candidate| {
+                (
+                    format!("{} %", candidate.measurement.spo2().percent()),
+                    String::new(),
+                )
+            },
+        ),
+        compare_field(
+            "Heart rate",
+            Some(ReadingField::HeartRate),
+            view,
+            |candidate| {
+                (
+                    format!(
+                        "{} bpm",
+                        candidate.measurement.heart_rate().beats_per_minute()
+                    ),
+                    String::new(),
+                )
+            },
+        ),
+        compare_field(
+            "Measured at",
+            Some(ReadingField::Instant),
+            view,
+            |candidate| {
+                (
+                    format_moment(candidate.measurement.measured_at()),
+                    format_measurement(candidate.measurement),
+                )
+            },
+        ),
+        compare_field("Received at", None, view, |candidate| {
+            (format_moment(candidate.recorded_at), String::new())
+        }),
+        compare_field("Revision", None, view, |candidate| {
+            (candidate.revision.to_string(), String::new())
+        }),
+    ]
+}
+
+/// One field of the comparison, with the value of every version.
+fn compare_field(
+    label: &'static str,
+    field: Option<ReadingField>,
+    view: &CheckpointView,
+    value: fn(&CandidateView) -> (String, String),
+) -> CompareField {
+    let disagrees = field
+        .map(|field| view.disagreements.contains(&field))
+        .unwrap_or(false);
+
+    let cells = view
+        .candidates
+        .iter()
+        .map(|candidate| {
+            let (text, note) = value(candidate);
+            CompareCell {
+                text,
+                note,
+                different: field
+                    .map(|field| candidate.minority.contains(&field))
+                    .unwrap_or(false),
+            }
+        })
+        .collect();
+
+    CompareField {
+        label,
+        disagrees,
+        cells,
+    }
+}
+
 /// The model of one reading of a checkpoint.
-fn candidate_row(
-    candidate: &crate::application::review::CandidateView,
-    kept: Option<Uuid>,
-) -> CandidateRow {
+fn candidate_row(candidate: &CandidateView) -> CandidateRow {
     CandidateRow {
-        candidate_id: candidate.candidate_id.to_string(),
         source_label: candidate.device_label.clone(),
         spo2: format!("{} %", candidate.measurement.spo2().percent()),
         heart_rate: format!(
@@ -1246,10 +1382,6 @@ fn candidate_row(
             candidate.measurement.heart_rate().beats_per_minute()
         ),
         measured_at: format_measurement(candidate.measurement),
-        recorded_at: format_moment(candidate.recorded_at),
-        revision: candidate.revision,
-        arrived_later: candidate.arrived_later,
-        kept: kept == Some(candidate.candidate_id),
     }
 }
 

@@ -8,7 +8,7 @@ use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
 use crate::checkpoint::CheckpointKey;
-use crate::measurement::Measurement;
+use crate::measurement::{Measurement, ReadingField};
 
 /// Identifies the exact state a reviewer looked at.
 ///
@@ -297,6 +297,56 @@ impl Checkpoint {
 
     pub fn version(&self) -> ReviewVersion {
         self.version
+    }
+
+    /// The fields the candidates of the checkpoint disagree on.
+    ///
+    /// A field is a disagreement when the candidates do not all hold the same value
+    /// for it. Those fields are the ones the operator has to look at to tell the
+    /// versions apart, so the pages mark them.
+    pub fn disagreements(&self) -> Vec<ReadingField> {
+        let Some(first) = self.candidates.first() else {
+            return Vec::new();
+        };
+
+        ReadingField::ALL
+            .into_iter()
+            .filter(|field| {
+                self.candidates.iter().any(|candidate| {
+                    candidate
+                        .measurement()
+                        .differs_in(*field, first.measurement())
+                })
+            })
+            .collect()
+    }
+
+    /// The fields where the given candidate holds a value that fewer than half of the
+    /// candidates share.
+    ///
+    /// With two versions neither of them is in the minority, so the operator compares
+    /// them by hand. With three versions the one that stands out is marked.
+    pub fn minority_fields(&self, candidate: &Candidate) -> Vec<ReadingField> {
+        let total = self.candidates.len();
+        if total == 0 {
+            return Vec::new();
+        }
+
+        ReadingField::ALL
+            .into_iter()
+            .filter(|field| {
+                let alike = self
+                    .candidates
+                    .iter()
+                    .filter(|other| {
+                        !candidate
+                            .measurement()
+                            .differs_in(*field, other.measurement())
+                    })
+                    .count();
+                alike * 2 < total
+            })
+            .collect()
     }
 
     /// Records a submitted candidate.
