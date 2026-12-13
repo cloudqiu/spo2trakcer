@@ -18,6 +18,8 @@ pub struct ServerConfig {
     admin_username: String,
     admin_password: Option<String>,
     subject_time_zone: String,
+    certificate_path: Option<PathBuf>,
+    private_key_path: Option<PathBuf>,
 }
 
 impl ServerConfig {
@@ -67,6 +69,12 @@ impl ServerConfig {
                 return Err(ConfigError::WeakAdminPassword { length });
             }
         }
+        let certificate_path = path_setting(&lookup, "SPO2_TLS_CERTIFICATE_PATH");
+        let private_key_path = path_setting(&lookup, "SPO2_TLS_PRIVATE_KEY_PATH");
+        if certificate_path.is_some() != private_key_path.is_some() {
+            return Err(ConfigError::IncompleteCertificate);
+        }
+
         Ok(ServerConfig {
             bind_address,
             advertised_host,
@@ -75,6 +83,8 @@ impl ServerConfig {
             admin_username,
             admin_password,
             subject_time_zone,
+            certificate_path,
+            private_key_path,
         })
     }
 
@@ -121,6 +131,24 @@ impl ServerConfig {
     pub fn admin_password(&self) -> Option<&str> {
         self.admin_password.as_deref()
     }
+
+    /// The certificate the listener serves, when it comes from a file.
+    pub fn certificate_path(&self) -> Option<&PathBuf> {
+        self.certificate_path.as_ref()
+    }
+
+    /// The private key of that certificate, which the service takes with it.
+    pub fn private_key_path(&self) -> Option<&PathBuf> {
+        self.private_key_path.as_ref()
+    }
+}
+
+/// Reads one path of the TLS material, treating an empty value as no value.
+fn path_setting<F: Fn(&str) -> Option<String>>(lookup: &F, key: &str) -> Option<PathBuf> {
+    lookup(key)
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
 }
 
 /// The address the service falls back to when none is advertised.
@@ -142,6 +170,7 @@ pub enum ConfigError {
     InvalidSubjectTimeZone(String),
     MissingAdvertisedHost,
     WeakAdminPassword { length: usize },
+    IncompleteCertificate,
 }
 
 impl std::fmt::Display for ConfigError {
@@ -164,6 +193,10 @@ impl std::fmt::Display for ConfigError {
             ConfigError::WeakAdminPassword { length } => write!(
                 formatter,
                 "the operator password needs at least {MINIMUM_PASSWORD_LENGTH} characters, got {length}"
+            ),
+            ConfigError::IncompleteCertificate => write!(
+                formatter,
+                "the certificate path and the private key path belong together; set both of them or neither"
             ),
         }
     }
@@ -281,6 +314,51 @@ mod tests {
         })
         .expect_err("the address of the machine is unknown");
         assert_eq!(error, ConfigError::MissingAdvertisedHost);
+    }
+
+    #[test]
+    fn reads_the_paths_of_the_certificate() {
+        let config = ServerConfig::from_lookup(|key| match key {
+            "SPO2_TLS_CERTIFICATE_PATH" => Some("/certs/fullchain.pem".to_string()),
+            "SPO2_TLS_PRIVATE_KEY_PATH" => Some("/certs/instance.key".to_string()),
+            _ => None,
+        })
+        .expect("valid values");
+        assert_eq!(
+            config.certificate_path(),
+            Some(&PathBuf::from("/certs/fullchain.pem"))
+        );
+        assert_eq!(
+            config.private_key_path(),
+            Some(&PathBuf::from("/certs/instance.key"))
+        );
+    }
+
+    #[test]
+    fn the_certificate_is_optional() {
+        let config = ServerConfig::from_lookup(|_| None).expect("the defaults are valid");
+        assert_eq!(config.certificate_path(), None);
+        assert_eq!(config.private_key_path(), None);
+    }
+
+    #[test]
+    fn treats_an_empty_path_as_no_path() {
+        let config = ServerConfig::from_lookup(|key| match key {
+            "SPO2_TLS_CERTIFICATE_PATH" | "SPO2_TLS_PRIVATE_KEY_PATH" => Some("  ".to_string()),
+            _ => None,
+        })
+        .expect("an empty value is no value");
+        assert_eq!(config.certificate_path(), None);
+        assert_eq!(config.private_key_path(), None);
+    }
+
+    #[test]
+    fn refuses_half_of_the_certificate() {
+        let error = ServerConfig::from_lookup(|key| {
+            (key == "SPO2_TLS_CERTIFICATE_PATH").then(|| "/certs/fullchain.pem".to_string())
+        })
+        .expect_err("the key is missing");
+        assert_eq!(error, ConfigError::IncompleteCertificate);
     }
 
     #[test]

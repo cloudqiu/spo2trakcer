@@ -26,11 +26,18 @@ services:
       SPO2_ADMIN_USERNAME: "${SPO2_ADMIN_USERNAME:-operator}"
       SPO2_ADMIN_PASSWORD: "${SPO2_ADMIN_PASSWORD:-}"
       SPO2_SUBJECT_TIME_ZONE: "${SPO2_SUBJECT_TIME_ZONE:-UTC}"
+      # The certificate and the key of the listener, when a client on the host keeps them
+      # current. The paths are the ones inside the container, so they start with /certs.
+      SPO2_TLS_CERTIFICATE_PATH: "${SPO2_TLS_CERTIFICATE_PATH:-}"
+      SPO2_TLS_PRIVATE_KEY_PATH: "${SPO2_TLS_PRIVATE_KEY_PATH:-}"
 
     volumes:
       # The database lives on the host, so the container can be replaced without
       # losing the readings, the decisions and the identity of the service.
       - ./data:/data
+      # The material of the listener stays on the host, where the client that renews it
+      # writes it. The service only reads it.
+      - ./certs:/certs:ro
 
     # The service runs as its own user. On a Linux host the uid and the gid of
     # the account that owns the data directory can be set in the .env file.

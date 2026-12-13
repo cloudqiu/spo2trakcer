@@ -123,6 +123,19 @@ if (-not $ready) {
     exit 1
 }
 
+# A name under duckdns.org is what a phone resolves, so the record of DuckDNS has to carry
+# the address of the local network, which DHCP moves. A missing token or a failed request
+# only warns: the service itself is up, and the next start repairs the record.
+$updateRecord = Join-Path $PSScriptRoot 'update-duckdns.ps1'
+$tokenFile = Join-Path (Join-Path $repo 'certs') 'duckdns.token'
+if (($address -match '\.duckdns\.org$') -and (Test-Path $tokenFile)) {
+    try {
+        & $updateRecord -EnvFile $EnvFile
+    } catch {
+        Write-Warning ("The record of DuckDNS was not updated: " + $_.Exception.Message)
+    }
+}
+
 $endpoint = 'https://' + $address + ':' + $port + '/api/v1'
 Write-Output ''
 Write-Output ("The service is ready and tells the phones to reach " + $endpoint)

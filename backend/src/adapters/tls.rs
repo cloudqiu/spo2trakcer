@@ -3,9 +3,15 @@
 //! The backend issues its own certificate for the address it advertises, so a phone can
 //! check that the origin it reached is the one it was told to trust. The key belongs to the
 //! instance and never changes, so a new LAN address keeps the same identity.
+//!
+//! A certificate from a certificate authority cannot be issued here: the service has no
+//! client that answers a challenge of the authority. So the material is read from the files
+//! that such a client keeps current, and it carries the key of the instance, which keeps the
+//! fingerprint a phone was paired with.
 
 use std::io::BufReader;
 use std::net::IpAddr;
+use std::path::Path;
 use std::sync::Arc;
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -27,6 +33,7 @@ pub enum TlsError {
     Certificate(String),
     Key(String),
     Invalid(String),
+    Unreadable(String),
 }
 
 impl std::fmt::Display for TlsError {
@@ -39,6 +46,9 @@ impl std::fmt::Display for TlsError {
             TlsError::Invalid(reason) => {
                 write!(formatter, "the advertised address failed: {reason}")
             }
+            TlsError::Unreadable(reason) => {
+                write!(formatter, "the file of the certificate failed: {reason}")
+            }
         }
     }
 }
@@ -49,6 +59,69 @@ impl std::error::Error for TlsError {}
 pub fn new_private_key() -> Result<String, TlsError> {
     let key_pair = KeyPair::generate().map_err(|error| TlsError::Key(error.to_string()))?;
     Ok(key_pair.serialize_pem())
+}
+
+/// The material the listener serves, read from the files of a renewing client.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TlsMaterial {
+    /// The chain, the certificate of the service first.
+    pub certificate_pem: String,
+    /// The key the certificate was issued for.
+    pub private_key_pem: String,
+    /// How many certificates the chain carries.
+    pub certificate_count: usize,
+}
+
+impl TlsMaterial {
+    /// Builds the material from the two texts, refusing what the listener cannot serve.
+    ///
+    /// The files belong to a client that renews them on its own schedule, so a half written
+    /// or empty file is a state the service has to survive with a message instead of a
+    /// listener that fails later.
+    pub fn from_texts(certificate_pem: &str, private_key_pem: &str) -> Result<Self, TlsError> {
+        let mut reader = BufReader::new(certificate_pem.as_bytes());
+        let certificate_count = rustls_pemfile::certs(&mut reader)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| TlsError::Certificate(error.to_string()))?
+            .len();
+        if certificate_count == 0 {
+            return Err(TlsError::Certificate(
+                "the certificate file carries no certificate".to_string(),
+            ));
+        }
+
+        let mut reader = BufReader::new(private_key_pem.as_bytes());
+        let key = rustls_pemfile::private_key(&mut reader)
+            .map_err(|error| TlsError::Key(error.to_string()))?;
+        if key.is_none() {
+            return Err(TlsError::Key(
+                "the key file carries no private key".to_string(),
+            ));
+        }
+
+        Ok(TlsMaterial {
+            certificate_pem: certificate_pem.to_string(),
+            private_key_pem: private_key_pem.to_string(),
+            certificate_count,
+        })
+    }
+}
+
+/// Reads the material of the listener from the files of a renewing client.
+pub fn read_material(
+    certificate_path: &Path,
+    private_key_path: &Path,
+) -> Result<TlsMaterial, TlsError> {
+    let certificate_pem = read_text(certificate_path)?;
+    let private_key_pem = read_text(private_key_path)?;
+    TlsMaterial::from_texts(&certificate_pem, &private_key_pem)
+}
+
+/// Reads a file of the TLS material as text.
+fn read_text(path: &Path) -> Result<String, TlsError> {
+    std::fs::read_to_string(path).map_err(|error| {
+        TlsError::Unreadable(format!("{} could not be read: {error}", path.display()))
+    })
 }
 
 /// Issues a certificate for the advertised host with the key of the instance.
@@ -138,4 +211,74 @@ fn distinguished_name(host: &str) -> DistinguishedName {
     let mut name = DistinguishedName::new();
     name.push(DnType::CommonName, format!("SpO2 Tracker LAN ({host})"));
     name
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    /// A certificate and the key of its instance, as a client would leave them.
+    fn material() -> (String, String) {
+        let key_pair = KeyPair::generate().expect("a key");
+        let params = CertificateParams::new(vec!["spo2.example.org".to_string()])
+            .expect("the parameters are valid");
+        let certificate = params.self_signed(&key_pair).expect("a certificate");
+        (certificate.pem(), key_pair.serialize_pem())
+    }
+
+    /// An empty directory of its own for a test that writes files.
+    fn scratch(name: &str) -> PathBuf {
+        let path = std::env::temp_dir().join(format!("spo2-tls-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).expect("a directory for the test");
+        path
+    }
+
+    #[test]
+    fn reads_the_chain_and_the_key_of_the_listener() {
+        let (certificate_pem, key_pem) = material();
+        let directory = scratch("reads");
+        let certificate_path = directory.join("fullchain.pem");
+        let key_path = directory.join("instance.key");
+        // The chain of a certificate authority carries more than the certificate of the
+        // service, so the file is read as a whole.
+        std::fs::write(&certificate_path, certificate_pem.repeat(2)).expect("the chain");
+        std::fs::write(&key_path, &key_pem).expect("the key");
+
+        let material = read_material(&certificate_path, &key_path).expect("readable material");
+
+        assert_eq!(material.certificate_pem, certificate_pem.repeat(2));
+        assert_eq!(material.private_key_pem, key_pem);
+        assert_eq!(material.certificate_count, 2);
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn refuses_a_file_without_a_certificate() {
+        let (_, key_pem) = material();
+        let error = TlsMaterial::from_texts("", &key_pem).expect_err("no certificate");
+        assert!(matches!(error, TlsError::Certificate(_)), "{error}");
+    }
+
+    #[test]
+    fn refuses_a_file_without_a_key() {
+        let (certificate_pem, _) = material();
+        let error = TlsMaterial::from_texts(&certificate_pem, "not a key").expect_err("no key");
+        assert!(matches!(error, TlsError::Key(_)), "{error}");
+    }
+
+    #[test]
+    fn names_the_file_it_could_not_read() {
+        let directory = scratch("missing");
+        let error = read_material(
+            &directory.join("fullchain.pem"),
+            &directory.join("instance.key"),
+        )
+        .expect_err("the file is not there");
+
+        assert!(matches!(error, TlsError::Unreadable(_)), "{error}");
+        assert!(error.to_string().contains("fullchain.pem"), "{error}");
+        let _ = std::fs::remove_dir_all(&directory);
+    }
 }

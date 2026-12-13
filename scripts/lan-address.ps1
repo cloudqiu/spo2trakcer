@@ -11,13 +11,20 @@ private address and is not a virtual one, and writes it as SPO2_ADVERTISED_HOST.
 An address that is already in the .env file is a manual override and stays as it
 is. Use -Force to replace it with the detected address.
 
+With -Report the script prints the detected address and writes nothing, so another
+script can ask for it without touching the file.
+
 .EXAMPLE
 .\scripts\lan-address.ps1
+
+.EXAMPLE
+.\scripts\lan-address.ps1 -Report
 #>
 [CmdletBinding()]
 param(
     [string] $EnvFile = (Join-Path $PSScriptRoot '..' '.env'),
-    [switch] $Force
+    [switch] $Force,
+    [switch] $Report
 )
 
 $ErrorActionPreference = 'Stop'
@@ -91,6 +98,11 @@ $detected = Get-LanAddress
 if ($null -eq $detected) {
     Write-Error 'No address of the local network was found. Set SPO2_ADVERTISED_HOST in the .env file by hand.'
     exit 1
+}
+
+if ($Report) {
+    Write-Output $detected
+    exit 0
 }
 
 $current = Read-EnvValue -Path $EnvFile -Name 'SPO2_ADVERTISED_HOST'

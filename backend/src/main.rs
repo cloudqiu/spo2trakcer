@@ -43,13 +43,7 @@ async fn main() -> Result<(), Failure> {
     let review_store = SqliteReviewStore::new(store.pool().clone());
 
     let identity = ensure_identity(&identity_store, clock.now()).await?;
-    let certificate = ensure_certificate(
-        &identity_store,
-        &identity,
-        config.advertised_host(),
-        clock.now(),
-    )
-    .await?;
+    let material = load_material(&config, &identity_store, &identity, clock.now()).await?;
     let admin_enabled = ensure_operator(&session_store, &config, clock.now()).await?;
     ensure_subject(&device_store, &config, clock.now()).await?;
 
@@ -60,7 +54,7 @@ async fn main() -> Result<(), Failure> {
         ingestion: Arc::new(ingestion_store),
         review: Arc::new(review_store),
         endpoint: config.advertised_endpoint(),
-        server_key_sha256: tls::server_key_fingerprint(&identity.private_key_pem)?,
+        server_key_sha256: tls::server_key_fingerprint(&material.private_key_pem)?,
         admin_enabled,
         clock: Arc::new(clock),
     };
@@ -70,7 +64,7 @@ async fn main() -> Result<(), Failure> {
         .nest("/api/v1", api_router(api_state.clone()))
         .nest("/dashboard", dashboard::router(api_state));
 
-    let rustls = tls::rustls_config(&certificate.certificate_pem, &identity.private_key_pem)?;
+    let rustls = tls::rustls_config(&material.certificate_pem, &material.private_key_pem)?;
     let address = config.bind_address();
     let handle = axum_server::Handle::new();
     let server = axum_server::bind_rustls(address, RustlsConfig::from_config(rustls))
@@ -110,6 +104,71 @@ async fn ensure_identity(
     store.save_identity(identity.clone()).await?;
     tracing::info!(instance_id = %identity.instance_id, "the backend identity was created");
     Ok(identity)
+}
+
+/// Loads the TLS material of the listener.
+///
+/// A certificate from a certificate authority is obtained and renewed by a client on the
+/// host, because the service has no client of its own for the challenges of the authority.
+/// So the files of that client are read at every start. Without them the service issues a
+/// certificate for itself, as it did before.
+async fn load_material(
+    config: &ServerConfig,
+    store: &SqliteIdentityStore,
+    identity: &StoredIdentity,
+    now: DateTime<Utc>,
+) -> Result<tls::TlsMaterial, Failure> {
+    if let (Some(certificate_path), Some(private_key_path)) =
+        (config.certificate_path(), config.private_key_path())
+    {
+        match tls::read_material(certificate_path, private_key_path) {
+            Ok(material) => {
+                tracing::info!(
+                    certificate = %certificate_path.display(),
+                    private_key = %private_key_path.display(),
+                    certificates = material.certificate_count,
+                    "the listener serves the certificate that the client of the authority wrote"
+                );
+                warn_when_the_key_moved(identity, &material.private_key_pem)?;
+                return Ok(material);
+            }
+            // The client that writes the files repairs a missing or half written one on its
+            // next run, so the service keeps answering with the certificate of the instance
+            // instead of staying down until somebody looks at the host.
+            Err(error) => tracing::warn!(
+                certificate = %certificate_path.display(),
+                private_key = %private_key_path.display(),
+                reason = %error,
+                "the configured certificate could not be used, so the certificate of the instance is served"
+            ),
+        }
+    }
+
+    let certificate = ensure_certificate(store, identity, config.advertised_host(), now).await?;
+    Ok(tls::TlsMaterial::from_texts(
+        &certificate.certificate_pem,
+        &identity.private_key_pem,
+    )?)
+}
+
+/// Warns when the served key is not the key of the instance.
+///
+/// A phone pins the key of the certificate it was paired with. A certificate for another key
+/// still serves, but the phones have to be paired again, which the operator has to know.
+fn warn_when_the_key_moved(
+    identity: &StoredIdentity,
+    private_key_pem: &str,
+) -> Result<(), Failure> {
+    let served = tls::server_key_fingerprint(private_key_pem)?;
+    let paired = tls::server_key_fingerprint(&identity.private_key_pem)?;
+    if served != paired {
+        tracing::warn!(
+            served_key_sha256 = %served,
+            instance_key_sha256 = %paired,
+            "the certificate does not carry the key of this instance, so a phone that was paired before has to be paired again"
+        );
+    }
+    Ok(())
 }
 
 /// Loads the certificate for the advertised host, issuing it when it is missing or old.

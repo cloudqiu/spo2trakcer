@@ -156,7 +156,7 @@ cargo run
 
 `Cargo.lock` pins the dependency versions. `cargo run` starts the service on `127.0.0.1:8080` and serves `GET /health` for liveness and `GET /ready` for readiness.
 
-The service speaks HTTPS only. It issues its own certificate for the address it advertises, so a phone can check that it reached the backend it was told to trust, and it keeps that identity in the database, so a new container with the same database keeps it.
+The service speaks HTTPS only. It issues its own certificate for the address it advertises, so a phone can check that it reached the backend it was told to trust, and it keeps that identity in the database, so a new container with the same database keeps it. A certificate of a certificate authority, one that a browser accepts without a warning, is read from two files instead: see [a certificate the phones already trust](#a-certificate-the-phones-already-trust).
 
 | Variable | Meaning |
 | --- | --- |
@@ -167,6 +167,7 @@ The service speaks HTTPS only. It issues its own certificate for the address it 
 | `SPO2_ADMIN_USERNAME` | The name the operator signs in with, `operator` by default. |
 | `SPO2_ADMIN_PASSWORD` | The operator password, at least twelve characters. Without it the dashboard stays closed. |
 | `SPO2_SUBJECT_TIME_ZONE` | The IANA time zone of the tracked person, `UTC` by default. It decides which day a reading belongs to. |
+| `SPO2_TLS_CERTIFICATE_PATH` | The certificate the listener serves, with `SPO2_TLS_PRIVATE_KEY_PATH`, when a client on the host keeps it current. Empty by default, so the service issues its own. |
 
 The service creates the database file and its directory when they are missing.
 
@@ -223,6 +224,33 @@ curl.exe -k https://127.0.0.1:8443/ready
 The loopback is enough on the machine of the backend, because Docker Desktop does not send the traffic of its own host to the published address of a container. The certificate of the service is its own, so a client has to accept it, and `curl` does that with `-k`. A phone does not need to: it checks the fingerprint of the QR code against the certificate of the service.
 
 The QR code of a pairing code carries the address of the LAN, for example `https://192.168.0.107:8443/api/v1`. The address comes from DHCP unless the router keeps it for the machine, so it can change between two starts, and a code that was issued before the change names an address that is not there any more. The start script above refreshes it on every start; after a start by hand, `.\scripts\lan-address.ps1 -Force` and a restart do the same. Either way, issue a fresh pairing code after the change. The service keeps its identity in the database, so a phone that is paired already only needs the new address.
+
+### A certificate the phones already trust
+
+The certificate the service issues for itself is enough for the phone, which pins the key of the code it was paired with, and for `curl -k`, but a browser shows a warning for it. A certificate of Let's Encrypt is free and removes the warning. An authority issues certificates for names only, never for an address of a private network, so the backend is published under a name, and the name points at the address of the LAN.
+
+A subdomain of [DuckDNS](https://www.duckdns.org/) is free, and its zone answers the challenge of the authority without a public address of the machine:
+
+1. Sign in at duckdns.org, create a subdomain, for example `spo2-home`, and copy the token of the account. Write the token as the only line of `certs/duckdns.token`. The directory is not committed, and the token never passes a command line.
+2. Set the name as the address of the service in `.env`. The start script keeps a name that is set by hand, because it only refreshes an address:
+
+   ```
+   SPO2_ADVERTISED_HOST=spo2-home.duckdns.org
+   ```
+
+3. Obtain the certificate, which restarts the service with it:
+
+   ```powershell
+   .\scripts\certificate.ps1
+   ```
+
+The script takes the key of the instance out of the database and asks the authority for a certificate for that key, so the fingerprint of the key in the pairing code does not change: a phone that is paired keeps trusting the service, and a fresh pairing code only hands over the new name. The script then checks that the certificate covers the name and carries that key, writes `certs/fullchain.pem` and `certs/instance.key`, and names them in `.env` as `SPO2_TLS_CERTIFICATE_PATH` and `SPO2_TLS_PRIVATE_KEY_PATH`. Those are the paths inside the container, where the `certs` directory of the host is mounted read-only. Without them the service issues its own certificate, as it did before.
+
+The client of the authority is [lego](https://github.com/go-acme/lego), which the script downloads into `certs/bin` on the first run. A renewal is the same command: the client renews when the certificate is due, and `-Force` renews before that. The service reads the two files when it starts, so a new certificate is served after a restart, which the script does.
+
+The record of DuckDNS has to carry the address of the local network, because that is where the name resolves. `.\scripts\update-duckdns.ps1` sends the detected address, and the start script runs it on every start while `certs/duckdns.token` is there, so a name follows DHCP like the address itself. Behind a proxy `HTTPS_PROXY` has to name it, because duckdns.org is not reachable directly from such a machine.
+
+The name appears in the public logs of the certificate authority, and it resolves to an address of the private network, so the service stays unreachable from the internet.
 
 ### Stop the service
 

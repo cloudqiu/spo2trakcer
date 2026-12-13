@@ -5,6 +5,10 @@
 data/
 backups/
 
+# The TLS material of the service: the key of the instance, the certificate and the key
+# that the renewing client writes, its token for DuckDNS and the client itself.
+certs/
+
 # The heap dumps of a build that ran out of memory.
 *.hprof
 
