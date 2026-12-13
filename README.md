@@ -246,7 +246,11 @@ A subdomain of [DuckDNS](https://www.duckdns.org/) is free, and its zone answers
 
 The script takes the key of the instance out of the database and asks the authority for a certificate for that key, so the fingerprint of the key in the pairing code does not change: a phone that is paired keeps trusting the service, and a fresh pairing code only hands over the new name. The script then checks that the certificate covers the name and carries that key, writes `certs/fullchain.pem` and `certs/instance.key`, and names them in `.env` as `SPO2_TLS_CERTIFICATE_PATH` and `SPO2_TLS_PRIVATE_KEY_PATH`. Those are the paths inside the container, where the `certs` directory of the host is mounted read-only. Without them the service issues its own certificate, as it did before.
 
-The client of the authority is [lego](https://github.com/go-acme/lego), which the script downloads into `certs/bin` on the first run. A renewal is the same command: the client renews when the certificate is due, and `-Force` renews before that. The service reads the two files when it starts, so a new certificate is served after a restart, which the script does.
+The client of the authority is [lego](https://github.com/go-acme/lego), which the script downloads into `certs/bin` on the first run. A renewal is the same command: the client renews from 63 days before the certificate expires, and `-Force` renews before that. The service reads the two files when it starts, so a new certificate is served after a restart, which the script does; a run that changed nothing leaves the service running.
+
+`scripts/renew-certificate.ps1` runs that command and appends what happened to `certs/renewal.log`, so a renewal that failed is read afterwards. The task that calls it belongs to the machine, and a run every four weeks never misses the window of 63 days. On a machine behind a proxy the task names it, because a task has no shell environment to inherit:
+
+    pwsh -NoProfile -File scripts\renew-certificate.ps1 -Proxy http://127.0.0.1:7897
 
 The record of DuckDNS has to carry the address of the local network, because that is where the name resolves. `.\scripts\update-duckdns.ps1` sends the detected address, and the start script runs it on every start while `certs/duckdns.token` is there, so a name follows DHCP like the address itself. Behind a proxy `HTTPS_PROXY` has to name it, because duckdns.org is not reachable directly from such a machine.
 

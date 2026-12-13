@@ -25,6 +25,11 @@ reads is certs\fullchain.pem with certs\instance.key.
 The address Let's Encrypt may use to warn about an expiring certificate. Without one
 the client registers an account without a contact, and the warnings go nowhere.
 
+.PARAMETER Proxy
+The proxy that reaches duckdns.org, for a machine that needs one. It applies to this
+run only, so a scheduled renewal names it instead of relying on the environment of a
+shell.
+
 .PARAMETER Force
 Obtains a certificate even when the stored one is not due for renewal.
 
@@ -42,6 +47,7 @@ restart to be served, so the restart happens by default.
 param(
     [string] $EnvFile = (Join-Path $PSScriptRoot '..' '.env'),
     [string] $Email = $env:LEGO_EMAIL,
+    [string] $Proxy = $env:HTTPS_PROXY,
     [string] $LegoVersion = 'v5.10.2',
     [switch] $Force,
     [switch] $SkipRestart
@@ -102,6 +108,13 @@ function Write-TextFile {
     param([string] $Path, [string] $Text)
 
     [System.IO.File]::WriteAllText($Path, $Text, [System.Text.UTF8Encoding]::new($false))
+}
+
+# The account of the certificate lives at duckdns.org, which some machines only reach
+# through a proxy. The client reads the variable, so it is set for this run.
+if ($Proxy) {
+    $env:HTTPS_PROXY = $Proxy
+    $env:HTTP_PROXY = $Proxy
 }
 
 New-Item -ItemType Directory -Force -Path $certs | Out-Null
@@ -205,10 +218,12 @@ if (-not (Test-Path $issued)) {
 }
 
 $issuedText = [System.IO.File]::ReadAllText($issued)
+$renewed = $false
 if ((Test-Path $certificate) -and ([System.IO.File]::ReadAllText($certificate) -eq $issuedText)) {
     Write-Output 'The certificate is not due for renewal, so nothing changed.'
 } else {
     [System.IO.File]::Copy($issued, $certificate, $true)
+    $renewed = $true
     Write-Output ('The certificate was written to ' + $certificate + '.')
 }
 
@@ -241,12 +256,26 @@ Write-Output ('Issuer: ' + $issuer.Replace('issuer=', ''))
 Write-Output ('Expires: ' + $expires.Replace('notAfter=', ''))
 
 # The service reads the files at the paths inside the container, which the .env file names.
-Write-EnvValue -Path $EnvFile -Name 'SPO2_TLS_CERTIFICATE_PATH' -Value '/certs/fullchain.pem'
-Write-EnvValue -Path $EnvFile -Name 'SPO2_TLS_PRIVATE_KEY_PATH' -Value '/certs/instance.key'
+# A renewal a month from now changes the file and nothing else, so the service is restarted
+# only when something it reads has moved.
+$wanted = [ordered]@{
+    'SPO2_TLS_CERTIFICATE_PATH' = '/certs/fullchain.pem'
+    'SPO2_TLS_PRIVATE_KEY_PATH'  = '/certs/instance.key'
+}
+$changed = $renewed
+foreach ($setting in $wanted.Keys) {
+    if ((Read-EnvValue -Path $EnvFile -Name $setting) -ne $wanted[$setting]) { $changed = $true }
+    Write-EnvValue -Path $EnvFile -Name $setting -Value $wanted[$setting]
+}
 Write-Output 'The .env file names the certificate and the key of the container.'
 
 if ($SkipRestart) {
     Write-Output 'The service serves the new certificate after the next start.'
+    exit 0
+}
+
+if (-not $changed) {
+    Write-Output 'The service serves this certificate already, so it was not restarted.'
     exit 0
 }
 
