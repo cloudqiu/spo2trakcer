@@ -56,16 +56,18 @@ the address of the machine on *this* network.
 ### 0.2 The service
 
 ```powershell
-docker compose up -d --build
+.\scripts\start-backend.ps1 -Build
 docker compose logs -f backend
 ```
 
-The service needs a moment to apply the migrations and to issue its
-certificate. The log says that it is listening and names the address it
-publishes:
+The script detects the address of the network, writes it into the `.env`
+file, starts the container and waits until the service answers its readiness
+probe. It prints the address the phones are told to reach, and it says so when
+that address changed since the last start. The log of the service names the
+address it publishes:
 
 ```
-SpO₂ tracker backend listening address=0.0.0.0:8443 advertised_host=192.168.0.111
+SpO₂ tracker backend listening address=0.0.0.0:8443 advertised_host=192.168.0.109
 ```
 
 ### 0.3 The readiness of the service
@@ -398,7 +400,7 @@ Move that file aside to start over with an empty database:
 ```powershell
 docker compose stop backend
 Move-Item data\spo2-tracker.sqlite3 data\spo2-tracker-<the date>.sqlite3
-docker compose up -d
+.\scripts\start-backend.ps1
 ```
 
 The identity of the service lives in that file too, so a fresh database means a

@@ -161,7 +161,7 @@ The service speaks HTTPS only. It issues its own certificate for the address it 
 | Variable | Meaning |
 | --- | --- |
 | `SPO2_BIND_ADDRESS` | The address the listener binds, `127.0.0.1:8080` by default. |
-| `SPO2_ADVERTISED_HOST` | The host the phones and the dashboard are told to reach. It follows the bind address, and it has to be set when the listener binds every address. |
+| `SPO2_ADVERTISED_HOST` | The host the phones and the dashboard are told to reach. It follows the bind address, and it has to be set when the listener binds every address. The start script of the repository writes it. |
 | `SPO2_DATABASE_PATH` | The SQLite file, `data/spo2-tracker.sqlite3` by default. |
 | `SPO2_LOG_FILTER` | The tracing filter, `info` by default. |
 | `SPO2_ADMIN_USERNAME` | The name the operator signs in with, `operator` by default. |
@@ -189,7 +189,7 @@ Copy-Item .env.example .env
 .\scripts\lan-address.ps1
 ```
 
-The script finds the address of the local network and writes it as `SPO2_ADVERTISED_HOST`. It looks at the adapters of real hardware only, so the virtual adapters of Docker, Hyper-V, VMware and VirtualBox and the tunnel of a proxy are left out. An address that is already in the `.env` file is a manual override and stays as it is; `.\scripts\lan-address.ps1 -Force` replaces it with the detected one. `scripts/lan-address.sh` does the same on Linux and macOS.
+The script finds the address of the local network and writes it as `SPO2_ADVERTISED_HOST`. It looks at the adapters of real hardware only, so the virtual adapters of Docker, Hyper-V, VMware and VirtualBox and the tunnel of a proxy are left out. An address that is already in the `.env` file is a manual override and stays as it is; `.\scripts\lan-address.ps1 -Force` replaces it with the detected one. `scripts/lan-address.sh` does the same on Linux and macOS. The start script below runs the same detection on every start, so a start through it cannot advertise an address that is not there any more.
 
 The address is not optional: the listener binds every address of the container, and the phones need an address they can reach. Without it the service refuses to start and says so.
 
@@ -202,20 +202,27 @@ SPO2_ADMIN_PASSWORD=a long pass phrase
 ### Start the service
 
 ```powershell
-docker compose up -d --build
-docker compose ps
+.\scripts\start-backend.ps1
 ```
 
-The container listens on every address of the container and the host publishes the same port, so the address in the QR code names the port a phone can reach. The service needs a moment to apply the migrations and to issue its certificate, and the readiness probe waits for it:
+The script detects the address of the LAN, writes it into the `.env` file when it differs from the one that is there, starts the container with Docker Compose and waits until the service answers its readiness probe. It then prints the address the phones are told to reach, and it warns when that address changed since the last start. A value that is set by hand and is not a plain address, a name for example, stays as it is: the script only refreshes an address. `-Build` builds the image before it starts, for a start after the code changed:
+
+```powershell
+.\scripts\start-backend.ps1 -Build
+```
+
+`docker compose up -d --build` starts the same service without the refresh of the address, for a machine whose address is fixed.
+
+The container listens on every address of the container and the host publishes the same port, so the address in the QR code names the port a phone can reach. The service needs a moment to apply the migrations and to issue its certificate, and the log names the address it publishes:
 
 ```powershell
 docker compose logs -f backend
-curl.exe -k https://<the address of the LAN>:8443/ready
+curl.exe -k https://127.0.0.1:8443/ready
 ```
 
-The certificate of the service is its own, so a client has to accept it, and `curl` does that with `-k). A phone does not need to: it checks the fingerprint of the QR code against the certificate of the service.
+The loopback is enough on the machine of the backend, because Docker Desktop does not send the traffic of its own host to the published address of a container. The certificate of the service is its own, so a client has to accept it, and `curl` does that with `-k`. A phone does not need to: it checks the fingerprint of the QR code against the certificate of the service.
 
-The QR code of a pairing code carries the address of the LAN, for example `https://192.168.0.107:8443/api/v1`. When the address of the machine changes, run the script again or set `SPO2_ADVERTISED_HOST` by hand and issue a fresh pairing code. The service keeps its identity in the database, so a phone that is paired already only needs the new address.
+The QR code of a pairing code carries the address of the LAN, for example `https://192.168.0.107:8443/api/v1`. The address comes from DHCP unless the router keeps it for the machine, so it can change between two starts, and a code that was issued before the change names an address that is not there any more. The start script above refreshes it on every start; after a start by hand, `.\scripts\lan-address.ps1 -Force` and a restart do the same. Either way, issue a fresh pairing code after the change. The service keeps its identity in the database, so a phone that is paired already only needs the new address.
 
 ### Stop the service
 

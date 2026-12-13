@@ -52,13 +52,22 @@ A fresh setup starts with an empty database and an app that was never paired.
 
    The address is not optional: the phones need an address they can reach.
 
-2. **Start the backend.** The container is the documented way, and the service
-   needs a moment to apply the migrations and to issue its certificate:
+2. **Start the backend.** The container is the documented way, and the script of
+   the repository starts it, refreshes the address of the LAN and waits until
+   the service answers:
 
    ```powershell
-   docker compose up -d --build
+   .\scripts\start-backend.ps1 -Build
+   ```
+
+   The script prints the address the phones are told to reach, and it warns when
+   that address changed since the last start. `-Build` builds the image again,
+   for a start after the code changed. The log of the service names the address
+   it publishes, and the loopback answers before a phone does:
+
+   ```powershell
    docker compose logs -f backend
-   curl.exe -k https://<the address of the LAN>:8443/ready
+   curl.exe -k https://127.0.0.1:8443/ready
    ```
 
    The certificate of the service is its own, so a client has to accept it and
@@ -121,7 +130,7 @@ restart of the backend.
 | --- | --- | --- |
 | The backend | The container starts again with the same database, the same identity and the same certificate. | Nothing. A phone that is paired keeps its credential. |
 | The app of a phone | The readings of the phone are in its own database and the credential of the phone is in its keystore. | Nothing. The phone shows its readings and sends them again when it is asked. |
-| The machine of the backend | The address of the LAN may change. | Run `.\scripts\lan-address.ps1 -Force`, restart the service and issue a fresh code for every phone. A code of the same backend at the new address keeps the device of the phone and the readings that wait. |
+| The machine of the backend | The address of the LAN may change. | Run `.\scripts\start-backend.ps1`, which refreshes the address and restarts the service, then issue a fresh code for every phone. A code of the same backend at the new address keeps the device of the phone and the readings that wait. |
 
 The identity of the backend lives in its database, so a new container with the
 same database keeps the same certificate and the same pairing codes.
@@ -229,9 +238,9 @@ Two troubles of the LAN are worth their own note:
 
 - **The address of the machine changes.** The service tells the phones an
   address, and a phone that cannot reach it keeps its readings. Run
-  `.\scripts\lan-address.ps1 -Force`, restart the service and issue a fresh
-  code. The phone keeps its device and the readings that wait, because the
-  fingerprint of the key of the service did not change.
+  `.\scripts\start-backend.ps1`, which refreshes the address and restarts the
+  service, and issue a fresh code. The phone keeps its device and the readings
+  that wait, because the fingerprint of the key of the service did not change.
 - **The port of the service is closed.** The firewall of the host blocks the
   traffic that comes from the network. On Windows both the firewall of the
   system and the firewall of the virtual machine of the Windows Subsystem for
