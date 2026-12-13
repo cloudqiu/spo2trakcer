@@ -179,7 +179,11 @@ $legoArguments = @(
     '--dns', 'duckdns',
     '--domains', $name,
     '--private-key', $instanceKey,
-    '--filename', 'fullchain'
+    # The client checks the challenge record itself before it asks for the certificate, and a host
+    # whose resolver answers every name through a tunnel sees no answer to that query, so the check
+    # waits out its timeout. A fixed wait stands in for it, and the authority asks DuckDNS itself,
+    # which is the check that decides.
+    '--dns.propagation.wait', '15s'
 )
 if ($Email) { $legoArguments += @('--email', $Email) }
 if ($Force) { $legoArguments += '--renew-force' }
@@ -193,7 +197,8 @@ if ($legoExit -ne 0) {
     exit 1
 }
 
-$issued = Join-Path $certs (Join-Path 'lego' (Join-Path 'certificates' (Join-Path $name 'fullchain.crt')))
+# The client stores a certificate under the first domain it covers.
+$issued = Join-Path $certs (Join-Path 'lego' (Join-Path 'certificates' ($name + '.crt')))
 if (-not (Test-Path $issued)) {
     Write-Error ('The client wrote no certificate at ' + $issued + '.')
     exit 1

@@ -91,12 +91,16 @@ if (-not $proxy) { $proxy = $env:HTTP_PROXY }
 
 try {
     $request = @{
-        Uri             = 'https://www.duckdns.org/update?' + $query
-        UseBasicParsing = $true
-        TimeoutSec      = 30
+        Uri                = 'https://www.duckdns.org/update?' + $query
+        UseBasicParsing    = $true
+        SkipHttpErrorCheck = $true
+        TimeoutSec         = 30
     }
     if ($proxy) { $request['Proxy'] = $proxy }
-    $answer = (Invoke-WebRequest @request).Content.Trim()
+    $body = (Invoke-WebRequest @request).Content
+    # The answer is a short text, which arrives as text or as bytes depending on the client.
+    if ($body -is [byte[]]) { $body = [System.Text.Encoding]::UTF8.GetString($body) }
+    $answer = ([string]$body).Trim()
 } catch {
     # The address of the request carries the token, so the failure is reported without it.
     Write-Error 'DuckDNS could not be reached. A machine behind a proxy needs HTTPS_PROXY.'
