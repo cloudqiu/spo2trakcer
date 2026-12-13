@@ -28,6 +28,7 @@
     <string name="measurement_time">Measurement time</string>
     <string name="measurement_time_zone">Time zone: %1$s</string>
     <string name="tracking_date">Checkpoint date</string>
+    <string name="editor_checkpoint_day">%1$s · %2$s</string>
     <string name="fixed_tracking_date">Checkpoint date: %1$s</string>
     <string name="use_measurement_date">Use measurement date</string>
     <string name="save_reading">Save reading</string>
@@ -56,6 +57,15 @@
     <string name="history_unavailable">Couldn’t load readings from this phone.</string>
     <string name="history_empty">No readings for this checkpoint in the selected dates.</string>
     <string name="history_readings">Readings</string>
+    <string name="history_backfill">Log a past reading</string>
+    <string name="backfill_title">Catch up</string>
+    <string name="backfill_back">Back</string>
+    <string name="backfill_loading">Loading the days that wait…</string>
+    <string name="backfill_unavailable">Couldn’t load the days that wait for a reading.</string>
+    <string name="backfill_summary">%1$d of %2$d checkpoints logged in the last %3$d days</string>
+    <string name="backfill_hint">Tap a checkpoint to log a reading for that day, or to change the reading it holds.</string>
+    <string name="backfill_no_reading">no reading</string>
+    <string name="backfill_cell_description">%1$s, %2$s: %3$s</string>
     <string name="history_chart_description">%1$s trend. %2$d readings across %3$d days. Exact values are listed below.</string>
     <string name="reminder_update_failed">Couldn’t apply the reminder. Try again.</string>
     <string name="reminders_title">Reminders</string>

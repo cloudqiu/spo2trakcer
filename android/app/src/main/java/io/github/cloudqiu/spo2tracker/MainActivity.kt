@@ -16,6 +16,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import io.github.cloudqiu.spo2tracker.adapters.notifications.ReminderCheckpointExtra
+import io.github.cloudqiu.spo2tracker.adapters.ui.BackfillRoute
+import io.github.cloudqiu.spo2tracker.adapters.ui.BackfillViewModel
 import io.github.cloudqiu.spo2tracker.adapters.ui.HistoryRoute
 import io.github.cloudqiu.spo2tracker.adapters.ui.PairingRoute
 import io.github.cloudqiu.spo2tracker.adapters.ui.PairingViewModel
@@ -52,6 +54,14 @@ class MainActivity : AppCompatActivity() {
         val tracker = application as TrackerApplication
         viewModelFactory {
             initializer { HistoryViewModel(tracker.readings, tracker.clock, tracker::localSubject) }
+        }
+    }
+    private val backfillModel by viewModels<BackfillViewModel> {
+        val tracker = application as TrackerApplication
+        viewModelFactory {
+            initializer {
+                BackfillViewModel(tracker.readings, tracker.clock, loadSubject = tracker::localSubject)
+            }
         }
     }
     private val pairingModel by viewModels<PairingViewModel> {
@@ -97,7 +107,9 @@ class MainActivity : AppCompatActivity() {
                     reminderTarget.value = null
                     pendingCheckpoint = null
                 },
-                history = { HistoryRoute(historyModel) },
+                history = { onBackfill, openReading ->
+                    HistoryRoute(historyModel, openReading, onBackfill)
+                },
                 settings = { onPair ->
                     ReminderSettingsRoute(
                         settingsModel,
@@ -108,6 +120,7 @@ class MainActivity : AppCompatActivity() {
                     )
                 },
                 pairing = { onBack -> PairingRoute(pairingModel, onBack) },
+                backfill = { onBack, openReading -> BackfillRoute(backfillModel, openReading, onBack) },
             ) { checkpoint, date, close ->
                 val model = viewModel<ReadingEditorViewModel>(
                     factory = viewModelFactory {
@@ -116,7 +129,7 @@ class MainActivity : AppCompatActivity() {
                         }
                     },
                 )
-                ReadingEditorRoute(checkpoint, model, close)
+                ReadingEditorRoute(checkpoint, date, model, close)
             }
         }
     }

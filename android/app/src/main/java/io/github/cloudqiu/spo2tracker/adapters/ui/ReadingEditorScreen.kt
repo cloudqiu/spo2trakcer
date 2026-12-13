@@ -42,12 +42,19 @@ import io.github.cloudqiu.spo2tracker.R
 import io.github.cloudqiu.spo2tracker.domain.CheckpointId
 import java.time.LocalDate
 import java.time.LocalTime
+import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 
 @Composable
-internal fun ReadingEditorRoute(checkpoint: CheckpointId, model: ReadingEditorViewModel, close: () -> Unit) {
+internal fun ReadingEditorRoute(
+    checkpoint: CheckpointId,
+    date: LocalDate,
+    model: ReadingEditorViewModel,
+    close: () -> Unit,
+) {
     val locale = LocalConfiguration.current.locales[0]
+    val dateFormat = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale)
     val state by model.state.collectAsStateWithLifecycle()
     val currentClose by rememberUpdatedState(close)
     LaunchedEffect(model) { model.start(locale) }
@@ -60,7 +67,11 @@ internal fun ReadingEditorRoute(checkpoint: CheckpointId, model: ReadingEditorVi
     Column(Modifier.fillMaxSize().navigationBarsPadding().imePadding().verticalScroll(rememberScrollState())) {
         TrackerHeader(
             title = stringResource(if (editing?.original == null) R.string.editor_log_title else R.string.editor_edit_title),
-            date = checkpointTitle(checkpoint),
+            date = stringResource(
+                R.string.editor_checkpoint_day,
+                checkpointTitle(checkpoint),
+                dateFormat.format(date),
+            ),
         )
         Column(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp),
@@ -127,7 +138,7 @@ private fun ReadingFields(state: ReadingEditorState.Editing, model: ReadingEdito
         value = dateFormat.format(measuredDate),
         enabled = enabled,
         tag = "reading_measurement_date",
-    ) { showDatePicker(context, measuredDate, model::setMeasurementDate) }
+    ) { showDatePicker(context, measuredDate, state.today, model::setMeasurementDate) }
     EditorSelector(
         label = stringResource(R.string.measurement_time),
         value = timeFormat.format(measuredTime),
@@ -166,7 +177,7 @@ private fun ReadingFields(state: ReadingEditorState.Editing, model: ReadingEdito
             value = dateFormat.format(state.trackingDate),
             enabled = enabled,
             tag = "reading_tracking_date",
-        ) { showDatePicker(context, state.trackingDate, model::setTrackingDate) }
+        ) { showDatePicker(context, state.trackingDate, state.today, model::setTrackingDate) }
         if (draft.trackingDateOverride != null) {
             TextButton(onClick = { model.setTrackingDate(null) }, enabled = enabled) {
                 Text(stringResource(R.string.use_measurement_date))
@@ -240,12 +251,24 @@ private fun EditorError(message: Int) {
     Text(stringResource(message), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
 }
 
-private fun showDatePicker(context: android.content.Context, date: LocalDate, selected: (LocalDate) -> Unit) {
-    DatePickerDialog(
+/**
+ * Lets the caregiver pick a day, but never a day that has not happened yet.
+ */
+private fun showDatePicker(
+    context: android.content.Context,
+    date: LocalDate,
+    latest: LocalDate,
+    selected: (LocalDate) -> Unit,
+) {
+    val dialog = DatePickerDialog(
         context,
         { _, year, month, day -> selected(LocalDate.of(year, month + 1, day)) },
         date.year,
         date.monthValue - 1,
         date.dayOfMonth,
-    ).show()
+    )
+    if (date <= latest) {
+        dialog.datePicker.maxDate = latest.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+    }
+    dialog.show()
 }

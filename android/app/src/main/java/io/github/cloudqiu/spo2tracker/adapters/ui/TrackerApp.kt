@@ -48,6 +48,7 @@ import java.time.LocalDate
 
 private const val ReadingEditorRoutePattern = "reading/{checkpoint}/{date}"
 private const val PairingRoute = "pairing"
+private const val BackfillRoute = "backfill"
 
 private enum class Destination(@get:StringRes val title: Int, val icon: ImageVector) {
     TODAY(R.string.tab_today, TrackerIcons.today),
@@ -63,12 +64,13 @@ internal fun TrackerApp(
     refreshToday: () -> Unit,
     reminderTarget: Pair<CheckpointId, LocalDate>? = null,
     onCheckpointOpened: () -> Unit = {},
-    history: @Composable () -> Unit,
+    history: @Composable (onBackfill: () -> Unit, openReading: (CheckpointId, LocalDate) -> Unit) -> Unit,
     transfer: TransferState = TransferState(),
     onUpload: () -> Unit = {},
     refreshTransfer: () -> Unit = {},
     settings: @Composable (onPair: () -> Unit) -> Unit = { TrackerHeader(stringResource(Destination.SETTINGS.title)) },
     pairing: @Composable (onBack: () -> Unit) -> Unit = { TrackerHeader(stringResource(R.string.pairing_title)) },
+    backfill: @Composable (onBack: () -> Unit, openReading: (CheckpointId, LocalDate) -> Unit) -> Unit = { _, _ -> },
     editor: @Composable (CheckpointId, LocalDate, () -> Unit) -> Unit,
 ) {
     val navController = rememberNavController()
@@ -84,6 +86,7 @@ internal fun TrackerApp(
     val currentSettings by rememberUpdatedState(settings)
     val currentPairing by rememberUpdatedState(pairing)
     val currentEditor by rememberUpdatedState(editor)
+    val currentBackfill by rememberUpdatedState(backfill)
     MaterialTheme(colorScheme = if (isSystemInDarkTheme()) DarkColors else LightColors) {
         val colors = MaterialTheme.colorScheme
         Scaffold(
@@ -92,7 +95,8 @@ internal fun TrackerApp(
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             bottomBar = {
                 if (backStackEntry?.destination?.route != ReadingEditorRoutePattern &&
-                    backStackEntry?.destination?.route != PairingRoute
+                    backStackEntry?.destination?.route != PairingRoute &&
+                    backStackEntry?.destination?.route != BackfillRoute
                 ) {
                     NavigationBar(containerColor = colors.surface, tonalElevation = 0.dp) {
                         Destination.entries.forEach { destination ->
@@ -145,7 +149,20 @@ internal fun TrackerApp(
                     }, currentTransfer, currentOnUpload)
                 }
                 composable(Destination.HISTORY.route) {
-                    currentHistory()
+                    currentHistory(
+                        { navController.navigate(BackfillRoute) { launchSingleTop = true } },
+                        { checkpoint, date ->
+                            navController.navigate("reading/${checkpoint.code}/$date") { launchSingleTop = true }
+                        },
+                    )
+                }
+                composable(BackfillRoute) { entry ->
+                    currentBackfill(
+                        { if (navController.currentBackStackEntry == entry) navController.popBackStack() },
+                        { checkpoint, date ->
+                            navController.navigate("reading/${checkpoint.code}/$date") { launchSingleTop = true }
+                        },
+                    )
                 }
                 composable(Destination.SETTINGS.route) {
                     currentSettings { navController.navigate(PairingRoute) { launchSingleTop = true } }

@@ -28,6 +28,7 @@
     <string name="measurement_time">测量时间</string>
     <string name="measurement_time_zone">时区：%1$s</string>
     <string name="tracking_date">检查点日期</string>
+    <string name="editor_checkpoint_day">%1$s，%2$s</string>
     <string name="fixed_tracking_date">检查点日期：%1$s</string>
     <string name="use_measurement_date">使用测量日期</string>
     <string name="save_reading">保存读数</string>
@@ -56,6 +57,15 @@
     <string name="history_unavailable">无法加载本机上的记录。</string>
     <string name="history_empty">所选日期内该检查点没有记录。</string>
     <string name="history_readings">记录</string>
+    <string name="history_backfill">补录历史读数</string>
+    <string name="backfill_title">补录</string>
+    <string name="backfill_back">返回</string>
+    <string name="backfill_loading">正在加载待补录的日期…</string>
+    <string name="backfill_unavailable">无法加载待补录的日期。</string>
+    <string name="backfill_summary">最近 %3$d 天已记录 %1$d 个，共 %2$d 个检查点</string>
+    <string name="backfill_hint">点击检查点可为当天记录读数，也可修改已有的读数。</string>
+    <string name="backfill_no_reading">没有记录</string>
+    <string name="backfill_cell_description">%1$s，%2$s：%3$s</string>
     <string name="history_chart_description">%1$s趋势。共 %2$d 条记录，跨越 %3$d 天。精确数值列于下方。</string>
     <string name="reminder_update_failed">无法应用提醒，请重试。</string>
     <string name="reminders_title">提醒</string>

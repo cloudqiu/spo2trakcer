@@ -89,6 +89,12 @@ Set-Location android
 .\gradlew.bat connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=io.github.cloudqiu.spo2tracker.adapters.pairing.EncryptedPairingRepositoryTest
 ```
 
+## Backfill
+
+A caregiver who was away, or who simply forgot, can still record the days that have passed. History carries a "Log a past reading" button that opens the catch-up screen: one row per day of the last thirty days and one cell per checkpoint. A cell holds the reading of that day, or an empty frame for a day that has none. Tapping a cell opens the editor of that day with its measurement date already on it, so only the values are missing.
+
+The days come from the readings the phone keeps, so the screen never offers a day of the future and never hides a reading the phone already holds. The checkpoint date of a reading that exists stays what it is, so a backfilled reading keeps its own day and a change of an old reading never moves it.
+
 ## Sending the readings
 
 The readings wait on the phone until they are sent to the backend. Today and Settings show how many readings wait and how many the backend has taken, and a button sends them.

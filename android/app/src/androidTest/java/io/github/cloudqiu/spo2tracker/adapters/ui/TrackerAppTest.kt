@@ -51,7 +51,7 @@ class TrackerAppTest {
     @Test
     fun showsReadingsAndReturnsToTodayFromBothTabs() {
         compose.setContent {
-            TrackerApp(sample, refreshToday = { }, history = { TrackerHeader("History") }) { _, _, _ -> }
+            TrackerApp(sample, refreshToday = { }, history = { _, _ -> TrackerHeader("History") }) { _, _, _ -> }
         }
 
         compose.onNodeWithTag("tab_today").assertIsSelected()
@@ -71,7 +71,7 @@ class TrackerAppTest {
         compose.setContent {
             val density = LocalDensity.current
             CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f)) {
-                TrackerApp(sample, refreshToday = { }, history = { }) { _, _, _ -> }
+                TrackerApp(sample, refreshToday = { }, history = { _, _ -> }) { _, _, _ -> }
             }
         }
 
@@ -93,7 +93,7 @@ class TrackerAppTest {
                     requests++
                     if (requests > 1) state.value = TodayState.Ready(date, emptyMap())
                 },
-                history = { },
+                history = { _, _ -> },
             ) { _, _, _ -> }
         }
 
@@ -121,7 +121,7 @@ class TrackerAppTest {
                     consumed++
                     target.value = null
                 },
-                history = { },
+                history = { _, _ -> },
             ) { checkpoint, date, _ ->
                 val editor = viewModel<EditorTargetModel>(
                     factory = viewModelFactory { initializer { EditorTargetModel(checkpoint to date) } },

@@ -49,6 +49,7 @@ internal sealed interface ReadingEditorState {
         val subject: Subject,
         val original: ReadingRevision?,
         val timeZone: ZoneId,
+        val today: LocalDate,
         val draft: ReadingDraft,
         val errors: ReadingErrors = ReadingErrors(),
         val saving: Boolean = false,
@@ -93,13 +94,17 @@ internal class ReadingEditorViewModel(
                 val original = readings.history(subject, date, date, checkpoint).singleOrNull()
                 val measurement = original?.measurement
                 val zone = measurement?.enteredTimeZone ?: subject.trackingTimeZone
+                val now = clock.now()
+                // A day that has passed keeps the time of the moment, so a caregiver who
+                // catches up only has to enter the values of that day.
                 val measuredAt = measurement?.let { it.measuredAt.atOffset(it.enteredOffset).toLocalDateTime() }
-                    ?: LocalDateTime.ofInstant(clock.now(), zone).truncatedTo(ChronoUnit.MINUTES)
+                    ?: LocalDateTime.of(date, LocalTime.ofInstant(now, zone)).truncatedTo(ChronoUnit.MINUTES)
                 val numbers = NumberFormat.getNumberInstance(locale).apply { isGroupingUsed = false }
                 ReadingEditorState.Editing(
                     subject = subject,
                     original = original,
                     timeZone = zone,
+                    today = subject.trackingDate(now),
                     draft = ReadingDraft(
                         spo2 = measurement?.let { numbers.format(it.spo2.percent) }.orEmpty(),
                         pulse = measurement?.heartRate?.beatsPerMinute?.toString().orEmpty(),

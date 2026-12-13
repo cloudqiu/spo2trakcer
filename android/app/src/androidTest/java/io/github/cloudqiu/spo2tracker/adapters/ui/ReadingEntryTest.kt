@@ -64,13 +64,13 @@ class ReadingEntryTest {
         val today = TodayViewModel(readings, clock) { subject }
         compose.setContent {
             val state = today.state.collectAsStateWithLifecycle().value
-            TrackerApp(state, today::refresh, history = { }) { checkpoint, date, close ->
+            TrackerApp(state, today::refresh, history = { _, _ -> }) { checkpoint, date, close ->
                 val editor = viewModel<ReadingEditorViewModel>(
                     factory = viewModelFactory {
                         initializer { ReadingEditorViewModel(checkpoint, date, readings, clock) { subject } }
                     },
                 )
-                ReadingEditorRoute(checkpoint, editor, close)
+                ReadingEditorRoute(checkpoint, date, editor, close)
             }
         }
 

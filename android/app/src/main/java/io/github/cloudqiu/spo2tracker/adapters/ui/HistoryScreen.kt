@@ -20,6 +20,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -40,18 +42,32 @@ import io.github.cloudqiu.spo2tracker.R
 import io.github.cloudqiu.spo2tracker.domain.CheckpointId
 import io.github.cloudqiu.spo2tracker.domain.ReadingRevision
 import java.text.NumberFormat
+import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 
 @Composable
-internal fun HistoryRoute(model: HistoryViewModel) {
+internal fun HistoryRoute(
+    model: HistoryViewModel,
+    openReading: (CheckpointId, LocalDate) -> Unit,
+    onBackfill: () -> Unit,
+) {
     val state by model.state.collectAsStateWithLifecycle()
     LifecycleResumeEffect(model) {
         model.refresh()
         onPauseOrDispose { }
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        TrackerHeader(title = stringResource(R.string.tab_history), progress = stringResource(R.string.history_local))
+        TrackerHeader(
+            title = stringResource(R.string.tab_history),
+            progress = stringResource(R.string.history_local),
+        ) {
+            TextButton(
+                onClick = onBackfill,
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.inverseOnSurface),
+                modifier = Modifier.testTag("history_backfill"),
+            ) { Text(stringResource(R.string.history_backfill)) }
+        }
         Column(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -85,7 +101,7 @@ internal fun HistoryRoute(model: HistoryViewModel) {
                     Text(stringResource(R.string.history_unavailable))
                     OutlinedButton(onClick = model::refresh) { Text(stringResource(R.string.retry)) }
                 }
-                is HistoryResult.Loaded -> HistoryResults(result)
+                is HistoryResult.Loaded -> HistoryResults(result, openReading)
             }
         }
     }
@@ -124,7 +140,10 @@ private fun <T> HistoryFilter(
 }
 
 @Composable
-private fun HistoryResults(result: HistoryResult.Loaded) {
+private fun HistoryResults(
+    result: HistoryResult.Loaded,
+    openReading: (CheckpointId, LocalDate) -> Unit,
+) {
     val locale = LocalConfiguration.current.locales[0]
     val dateFormat = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale)
     Text(
@@ -157,11 +176,14 @@ private fun HistoryResults(result: HistoryResult.Loaded) {
         modifier = Modifier.semantics { heading() },
         style = MaterialTheme.typography.titleMedium,
     )
-    result.readings.forEach { HistoryReadingRow(it) }
+    result.readings.forEach { HistoryReadingRow(it, openReading) }
 }
 
 @Composable
-private fun HistoryReadingRow(reading: ReadingRevision) {
+private fun HistoryReadingRow(
+    reading: ReadingRevision,
+    openReading: (CheckpointId, LocalDate) -> Unit,
+) {
     val locale = LocalConfiguration.current.locales[0]
     val trackingDate = reading.checkpoint.trackingDate
     val measurement = reading.measurement
@@ -175,7 +197,10 @@ private fun HistoryReadingRow(reading: ReadingRevision) {
     val numbers = NumberFormat.getNumberInstance(locale)
     val colors = MaterialTheme.colorScheme
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        onClick = { openReading(reading.checkpoint.checkpointId, trackingDate) },
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("history_reading_${trackingDate}_${reading.checkpoint.checkpointId.code}"),
         shape = RoundedCornerShape(16.dp),
         color = colors.surface,
         border = BorderStroke(1.dp, colors.outlineVariant),

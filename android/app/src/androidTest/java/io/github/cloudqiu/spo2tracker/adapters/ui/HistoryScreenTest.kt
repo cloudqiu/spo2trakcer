@@ -57,7 +57,11 @@ class HistoryScreenTest {
         }
         val model = HistoryViewModel(readings, clock) { subject }
         compose.setContent {
-            TrackerApp(TodayState.Ready(today, emptyMap()), refreshToday = { }, history = { HistoryRoute(model) }) {
+            TrackerApp(
+                TodayState.Ready(today, emptyMap()),
+                refreshToday = { },
+                history = { _, openReading -> HistoryRoute(model, openReading, {}) },
+            ) {
                 _, _, _ ->
             }
         }

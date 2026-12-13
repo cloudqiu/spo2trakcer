@@ -142,7 +142,7 @@ class LanguageTest {
                 LocalDensity provides Density(density = 1f, fontScale = 2f),
             ) {
                 Box(Modifier.width(320.dp)) {
-                    TrackerApp(sample, refreshToday = { }, history = { }) { _, _, _ -> }
+                    TrackerApp(sample, refreshToday = { }, history = { _, _ -> }) { _, _, _ -> }
                 }
             }
         }
