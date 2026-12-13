@@ -4,7 +4,8 @@
 {% if !feedback.is_empty() %}
 <p class="feedback" role="alert">{{ feedback }}</p>
 {% endif %}
-<h2 tabindex="-1" autofocus>Discard the {{ candidate_count }} reading(s) of {{ checkpoint_label }} on {{ tracking_date }}?</h2>
+<section aria-labelledby="discard-heading">
+<h2 id="discard-heading" tabindex="-1" autofocus>Discard the {{ candidate_count }} reading(s) of {{ checkpoint_label }} on {{ tracking_date }}?</h2>
 <p>
   The checkpoint <strong>{{ checkpoint_id }}</strong> of {{ tracking_date }} received {{ candidate_count }} reading(s):
 </p>
@@ -24,4 +25,5 @@
   <button type="submit" class="danger">Discard the {{ candidate_count }} reading(s)</button>
 </form>
 <p><a href="/dashboard/review/{{ record_id }}">Go back to the review without discarding</a></p>
+</section>
 {% endblock %}

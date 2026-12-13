@@ -4,7 +4,10 @@
 {% if !feedback.is_empty() %}
 <p class="feedback" role="alert">{{ feedback }}</p>
 {% endif %}
-<form class="range-form" method="get" action="/dashboard/review">
+
+<section aria-labelledby="pending-heading">
+  <h2 id="pending-heading">The checkpoints that wait</h2>
+  <form class="range-form" method="get" action="/dashboard/review">
   <span class="field">
     <label for="from">From</label>
     <input type="date" id="from" name="from" value="{{ from }}" />
@@ -19,6 +22,7 @@
 {% if conflicts.is_empty() %}
 <p class="empty">No checkpoint waits for a decision between {{ from }} and {{ through }}.</p>
 {% else %}
+<div class="table-scroll">
 <table class="listing">
   <caption>{{ count }} checkpoint(s) wait for a decision</caption>
   <thead>
@@ -40,5 +44,7 @@
     {% endfor %}
   </tbody>
 </table>
+</div>
 {% endif %}
+</section>
 {% endblock %}

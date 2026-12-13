@@ -280,6 +280,8 @@ Every decision names the review version the page was loaded with. A decision aga
 
 The pages are keyboard-first: the first key press reaches a link that skips to the content, the actions are real buttons, the fields have labels, the focus is visible and nothing needs a pointer.
 
+The whole look of the pages lives in one stylesheet, `backend/static/dashboard.css`. It follows the theme of the browser, so the pages are light or dark with it, and the tables of the readings scroll sideways on a narrow screen instead of breaking the page.
+
 The session cookie and a form token protect the pages. The token of a form is derived from the session token, so the server can render it into the page while the database keeps only hashes of the credentials. The versioned API keeps its own write token in the `X-CSRF-Token` header, and both are checked against the session they belong to.
 
 ```powershell

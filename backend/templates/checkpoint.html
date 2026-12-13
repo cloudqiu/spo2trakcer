@@ -46,6 +46,7 @@
   {% if candidates.is_empty() %}
   <p class="empty">No reading arrived for this checkpoint.</p>
   {% else %}
+  <div class="table-scroll">
   <table class="listing">
     <caption>The readings of this checkpoint, side by side</caption>
     <thead>
@@ -82,6 +83,7 @@
       {% endfor %}
     </tbody>
   </table>
+  </div>
   {% endif %}
 </section>
 
@@ -147,6 +149,7 @@
 
   {% if !discarded.is_empty() %}
   <h3>The discarded readings</h3>
+  <div class="table-scroll">
   <table class="listing">
     <caption>The readings that were discarded; they stay visible in the history</caption>
     <thead>
@@ -166,6 +169,7 @@
       {% endfor %}
     </tbody>
   </table>
+  </div>
   {% endif %}
 </section>
 {% endblock %}

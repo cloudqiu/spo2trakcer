@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 
 {% block content %}
+<div class="sign-in">
 {% if !feedback.is_empty() %}
 <p class="feedback" role="alert">{{ feedback }}</p>
 {% endif %}
@@ -15,4 +16,5 @@
   </p>
   <button type="submit">Sign in</button>
 </form>
+</div>
 {% endblock %}

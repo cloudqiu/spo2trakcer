@@ -1,14 +1,68 @@
+/*
+ * The look of the operator dashboard.
+ *
+ * The pages are plain HTML that a server renders, so the whole look lives in
+ * this one stylesheet. It keeps the affordances the operator needs: a skip
+ * link, a visible focus ring, tables that name their content and messages
+ * that stand out.
+ */
+
 :root {
-  --ink: #16202a;
-  --paper: #f6f8fa;
+  color-scheme: light;
+
+  --ink: #16211c;
+  --ink-soft: #55665e;
+  --paper: #f3f6f4;
+  --paper-blur: rgba(243, 246, 244, 0.88);
   --panel: #ffffff;
-  --line: #c7d1dc;
-  --accent: #0b5fa5;
+  --panel-soft: #f8faf9;
+  --line: #e3e9e5;
+  --line-strong: #cdd8d2;
+  --accent: #295843;
+  --accent-strong: #1e4433;
   --accent-ink: #ffffff;
+  --accent-soft: #e6efea;
+  --series-1: #295843;
+  --series-2: #2f6fb5;
+  --series-3: #a8501f;
+  --series-4: #6b3fa0;
   --warn: #8a2b0b;
   --warn-paper: #fdeee8;
   --ok: #1d6b3f;
-  --ok-paper: #e8f6ee;
+  --ok-paper: #e9f6ef;
+  --radius: 14px;
+  --radius-small: 10px;
+  --shadow: 0 1px 2px rgba(18, 38, 29, 0.05), 0 12px 28px rgba(18, 38, 29, 0.06);
+  --focus-ring: 0 0 0 3px rgba(41, 88, 67, 0.35);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+
+    --ink: #e7efe9;
+    --ink-soft: #a2b3a9;
+    --paper: #111714;
+    --paper-blur: rgba(17, 23, 20, 0.9);
+    --panel: #18201c;
+    --panel-soft: #1e2723;
+    --line: #2a352f;
+    --line-strong: #3b4841;
+    --accent: #7fc7a0;
+    --accent-strong: #a6dbbf;
+    --accent-ink: #0d1a14;
+    --accent-soft: #1f2e26;
+    --series-1: #7fc7a0;
+    --series-2: #7fb3e0;
+    --series-3: #e8a87c;
+    --series-4: #b79ae0;
+    --warn: #f0a58c;
+    --warn-paper: #2c1a14;
+    --ok: #7fd0a2;
+    --ok-paper: #14261c;
+    --shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 12px 28px rgba(0, 0, 0, 0.25);
+    --focus-ring: 0 0 0 3px rgba(127, 199, 160, 0.4);
+  }
 }
 
 * {
@@ -20,19 +74,22 @@ body {
   padding: 0 1.25rem 4rem;
   background: var(--paper);
   color: var(--ink);
-  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
   font-size: 16px;
-  line-height: 1.55;
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
 }
 
 .skip-link {
   position: absolute;
   left: -9999px;
   top: 0;
-  z-index: 10;
+  z-index: 20;
   padding: 0.6rem 1rem;
+  border-radius: 0 0 var(--radius-small) 0;
   background: var(--accent);
   color: var(--accent-ink);
+  font-weight: 600;
 }
 
 .skip-link:focus {
@@ -40,34 +97,72 @@ body {
 }
 
 :focus-visible {
-  outline: 3px solid var(--accent);
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
+  border-radius: 4px;
 }
 
 main:focus {
-  outline: 3px dashed var(--accent);
+  outline: 2px dashed var(--accent);
   outline-offset: 6px;
 }
 
+/* The bar on top of every page. */
+
 .page-header {
+  position: sticky;
+  top: 0;
+  z-index: 10;
   display: flex;
   flex-wrap: wrap;
-  gap: 1rem;
-  align-items: baseline;
+  gap: 0.75rem 1.5rem;
+  align-items: center;
   justify-content: space-between;
-  padding: 1.5rem 0 1rem;
-  border-bottom: 2px solid var(--line);
+  max-width: 70rem;
+  margin: 0 auto;
+  padding: 0.9rem 0;
+  background: var(--paper-blur);
+  backdrop-filter: blur(10px);
+  border-bottom: 1px solid var(--line);
 }
 
 .page-header h1 {
   margin: 0;
   font-size: 1.5rem;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.eyebrow {
+  margin: 0 0 0.1rem;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--accent);
 }
 
 .page-nav {
   display: flex;
-  gap: 1rem;
+  flex-wrap: wrap;
+  gap: 0.4rem;
   align-items: center;
+}
+
+.page-nav a {
+  padding: 0.4rem 0.8rem;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  color: var(--ink);
+  text-decoration: none;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.page-nav a:hover {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent-strong);
 }
 
 main {
@@ -76,92 +171,142 @@ main {
 }
 
 section {
-  margin: 2rem 0;
+  margin: 1.5rem 0;
+  padding: 1.35rem 1.5rem 1.5rem;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
 }
 
 h2 {
-  font-size: 1.25rem;
-  margin-bottom: 0.5rem;
+  margin: 0 0 0.35rem;
+  font-size: 1.2rem;
+  font-weight: 650;
+  letter-spacing: -0.01em;
 }
 
 h3 {
-  font-size: 1.05rem;
-  margin: 1.25rem 0 0.4rem;
+  margin: 1.5rem 0 0.5rem;
+  font-size: 1rem;
+  font-weight: 650;
+}
+
+p {
+  margin: 0.6rem 0;
 }
 
 a {
   color: var(--accent);
+  font-weight: 600;
+}
+
+a:hover {
+  color: var(--accent-strong);
+}
+
+/* The tables of the readings. */
+
+.table-scroll {
+  overflow-x: auto;
+  margin: 1rem 0 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-small);
+  background: var(--panel);
 }
 
 .listing {
   border-collapse: collapse;
   width: 100%;
-  margin: 0.75rem 0;
   background: var(--panel);
+  font-size: 0.93rem;
 }
 
 .listing caption {
   text-align: left;
-  padding: 0.5rem 0;
-  color: var(--ink);
+  padding: 0.8rem 0.9rem;
+  color: var(--ink-soft);
+  font-size: 0.85rem;
 }
 
 .listing th,
 .listing td {
-  border: 1px solid var(--line);
-  padding: 0.45rem 0.6rem;
+  padding: 0.6rem 0.9rem;
   text-align: left;
   vertical-align: top;
+  border-bottom: 1px solid var(--line);
 }
 
 .listing thead th {
-  background: #eef2f6;
+  background: var(--panel-soft);
+  color: var(--ink-soft);
+  font-size: 0.74rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.listing tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.listing tbody tr:hover {
+  background: var(--panel-soft);
 }
 
 .note {
   display: block;
-  font-size: 0.85rem;
-  color: var(--warn);
+  font-size: 0.82rem;
+  color: var(--ink-soft);
 }
 
+/* The facts of one checkpoint. */
+
 .facts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.75rem 2rem;
-  margin: 0.5rem 0;
-  padding: 0.75rem 1rem;
-  background: var(--panel);
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  gap: 0.9rem 1.5rem;
+  margin: 0.9rem 0 0;
+  padding: 1rem 1.1rem;
+  background: var(--panel-soft);
   border: 1px solid var(--line);
+  border-radius: var(--radius-small);
 }
 
 .facts div {
-  min-width: 11rem;
+  min-width: 0;
 }
 
 .facts dt {
-  font-size: 0.8rem;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: #4a5a6a;
+  color: var(--ink-soft);
 }
 
 .facts dd {
-  margin: 0;
+  margin: 0.1rem 0 0;
   font-weight: 600;
 }
+
+/* The forms the operator fills in. */
 
 .stacked-form {
   background: var(--panel);
   border: 1px solid var(--line);
-  padding: 0.75rem 1rem;
-  max-width: 34rem;
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: 1.2rem 1.4rem;
+  max-width: 28rem;
 }
 
 .stacked-form p {
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
-  margin: 0.75rem 0;
+  gap: 0.3rem;
+  margin: 0.9rem 0;
 }
 
 .inline-form {
@@ -172,106 +317,196 @@ a {
 .range-form {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.75rem;
+  gap: 0.75rem 1rem;
   align-items: end;
-  margin: 1rem 0;
+  margin: 1rem 0 0;
 }
 
 .field {
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
+  gap: 0.3rem;
 }
 
 label {
+  font-size: 0.85rem;
   font-weight: 600;
+  color: var(--ink-soft);
 }
 
 input,
+select,
 button {
   font: inherit;
-  padding: 0.35rem 0.5rem;
+}
+
+input,
+select {
+  padding: 0.5rem 0.7rem;
+  min-height: 2.6rem;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-small);
+  background: var(--panel);
+  color: var(--ink);
+}
+
+input:focus-visible,
+select:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: var(--focus-ring);
 }
 
 button {
   cursor: pointer;
-  border: 1px solid var(--accent);
-  border-radius: 0.25rem;
+  padding: 0.55rem 1.1rem;
+  min-height: 2.6rem;
+  border: 1px solid transparent;
+  border-radius: var(--radius-small);
   background: var(--accent);
   color: var(--accent-ink);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(18, 38, 29, 0.14);
+  transition: background 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
 }
 
 button:hover {
-  filter: brightness(1.1);
+  background: var(--accent-strong);
+}
+
+button:active {
+  transform: translateY(1px);
 }
 
 .link-button {
-  background: none;
-  border: none;
-  color: var(--accent);
-  padding: 0;
-  text-decoration: underline;
+  padding: 0.4rem 0.7rem;
+  border: 1px solid var(--line-strong);
+  background: var(--panel);
+  color: var(--ink);
+  box-shadow: none;
+}
+
+.link-button:hover {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent-strong);
 }
 
 .button-link {
   display: inline-block;
-  padding: 0.35rem 0.7rem;
-  border: 1px solid var(--accent);
-  border-radius: 0.25rem;
+  padding: 0.55rem 1.1rem;
+  min-height: 2.6rem;
+  border: 1px solid transparent;
+  border-radius: var(--radius-small);
   background: var(--accent);
   color: var(--accent-ink);
+  font-weight: 600;
   text-decoration: none;
+  box-shadow: 0 1px 2px rgba(18, 38, 29, 0.14);
+}
+
+.button-link:hover {
+  background: var(--accent-strong);
+  color: var(--accent-ink);
 }
 
 .danger {
   background: var(--warn);
   border-color: var(--warn);
+  color: #ffffff;
+}
+
+.danger:hover {
+  filter: brightness(1.08);
+}
+
+/* The messages of the pages. */
+
+.feedback,
+.result {
+  margin: 1rem 0;
+  padding: 0.85rem 1rem;
+  border: 1px solid transparent;
+  border-left-width: 4px;
+  border-radius: var(--radius-small);
+  font-weight: 600;
 }
 
 .feedback {
-  margin: 1rem 0;
-  padding: 0.75rem 1rem;
-  border-left: 5px solid var(--warn);
   background: var(--warn-paper);
+  border-color: var(--warn);
+  color: var(--warn);
 }
 
 .result {
-  margin: 1rem 0;
-  padding: 0.75rem 1rem;
-  border-left: 5px solid var(--ok);
   background: var(--ok-paper);
+  border-color: var(--ok);
+  color: var(--ok);
+}
+
+.accepted {
+  margin: 0.9rem 0 0;
+  padding: 0.85rem 1rem;
+  border-radius: var(--radius-small);
+  background: var(--ok-paper);
+  border-left: 4px solid var(--ok);
+  color: var(--ok);
+  font-weight: 600;
 }
 
 .empty {
-  color: #4a5a6a;
+  color: var(--ink-soft);
 }
 
+/* The history of the decisions. */
+
 .decisions {
-  padding-left: 1.25rem;
+  margin: 0.5rem 0 0;
+  padding-left: 1.2rem;
 }
 
 .decisions li {
-  margin-bottom: 0.6rem;
+  margin-bottom: 0.85rem;
 }
 
 .decision-meta {
   margin: 0;
+  font-size: 0.85rem;
   font-weight: 600;
+  color: var(--ink-soft);
 }
 
 .values {
-  padding-left: 1.25rem;
+  padding-left: 1.2rem;
 }
+
+/* The graphs of the trends. */
 
 .chart-box {
   position: relative;
   height: 22rem;
-  margin: 1rem 0 1.5rem;
-  padding: 0.75rem;
-  background: var(--panel);
+  margin: 1rem 0 1.25rem;
+  padding: 1rem;
+  background: var(--panel-soft);
   border: 1px solid var(--line);
+  border-radius: var(--radius-small);
 }
 
 .chart-box canvas {
   max-width: 100%;
+}
+
+/* The sign-in page stands on its own. */
+
+.sign-in {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1rem;
+  padding: 2rem 0;
+}
+
+.sign-in > * {
+  width: 100%;
+  max-width: 28rem;
 }

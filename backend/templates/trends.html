@@ -5,25 +5,28 @@
 <p class="feedback" role="alert">{{ feedback }}</p>
 {% endif %}
 
-<form class="range-form" method="get" action="/dashboard/trends">
-  <span class="field">
-    <label for="from">From</label>
-    <input type="date" id="from" name="from" value="{{ from }}" />
-  </span>
-  <span class="field">
-    <label for="through">Through</label>
-    <input type="date" id="through" name="through" value="{{ through }}" />
-  </span>
-  <span class="field">
-    <label for="checkpoint">Checkpoint</label>
-    <select id="checkpoint" name="checkpoint">
-      {% for option in checkpoint_options %}
-      <option value="{{ option.code }}"{% if option.selected %} selected{% endif %}>{{ option.label }}</option>
-      {% endfor %}
-    </select>
-  </span>
-  <button type="submit">Show the range</button>
-</form>
+<section aria-labelledby="range-heading">
+  <h2 id="range-heading">The range</h2>
+  <form class="range-form" method="get" action="/dashboard/trends">
+    <span class="field">
+      <label for="from">From</label>
+      <input type="date" id="from" name="from" value="{{ from }}" />
+    </span>
+    <span class="field">
+      <label for="through">Through</label>
+      <input type="date" id="through" name="through" value="{{ through }}" />
+    </span>
+    <span class="field">
+      <label for="checkpoint">Checkpoint</label>
+      <select id="checkpoint" name="checkpoint">
+        {% for option in checkpoint_options %}
+        <option value="{{ option.code }}"{% if option.selected %} selected{% endif %}>{{ option.label }}</option>
+        {% endfor %}
+      </select>
+    </span>
+    <button type="submit">Show the range</button>
+  </form>
+</section>
 
 <section aria-labelledby="graphs-heading">
   <h2 id="graphs-heading">The graphs</h2>
@@ -41,6 +44,7 @@
 
 <section aria-labelledby="values-heading">
   <h2 id="values-heading">The values</h2>
+  <div class="table-scroll">
   <table class="listing">
     <caption>Every checkpoint of the range with its exact values</caption>
     <thead>
@@ -68,6 +72,7 @@
       {% endfor %}
     </tbody>
   </table>
+  </div>
 </section>
 
 <script type="application/json" id="trend-data">{{ chart_data|safe }}</script>
@@ -75,7 +80,22 @@
 <script>
   (function () {
     var data = JSON.parse(document.getElementById('trend-data').textContent);
-    var colors = ['#0b5fa5', '#8a2b0b', '#1d6b3f', '#6b3fa0'];
+
+    // The colors of the graphs follow the theme of the page.
+    var theme = window.getComputedStyle(document.documentElement);
+    function color(name, fallback) {
+      var value = theme.getPropertyValue(name);
+      return value && value.trim() ? value.trim() : fallback;
+    }
+    var colors = [
+      color('--series-1', '#295843'),
+      color('--series-2', '#2f6fb5'),
+      color('--series-3', '#a8501f'),
+      color('--series-4', '#6b3fa0')
+    ];
+    var ink = color('--ink', '#16211c');
+    var grid = color('--line', '#e3e9e5');
+    var panel = color('--panel', '#ffffff');
 
     var marks = {
       id: 'gapMarks',
@@ -117,9 +137,13 @@
           borderColor: colors[s % colors.length],
           backgroundColor: colors[s % colors.length],
           spanGaps: false,
-          borderWidth: 2,
-          pointRadius: 3,
-          tension: 0.2
+          borderWidth: 2.5,
+          pointRadius: 3.5,
+          pointHoverRadius: 6,
+          pointBackgroundColor: panel,
+          pointBorderColor: colors[s % colors.length],
+          pointBorderWidth: 2,
+          tension: 0.25
         });
       }
       new Chart(canvas.getContext('2d'), {
@@ -130,16 +154,37 @@
           maintainAspectRatio: false,
           interaction: { mode: 'index', intersect: false },
           plugins: {
-            legend: { position: 'bottom' },
+            legend: {
+              position: 'bottom',
+              labels: { color: ink, usePointStyle: true, pointStyle: 'circle', padding: 18 }
+            },
             gapMarks: { lists: data.series.map(function (one) { return one.unresolved; }) },
             tooltip: {
+              backgroundColor: panel,
+              titleColor: ink,
+              bodyColor: ink,
+              borderColor: grid,
+              borderWidth: 1,
+              padding: 10,
+              cornerRadius: 8,
+              displayColors: true,
               callbacks: {
                 title: function (items) { return data.dates[items[0].dataIndex]; },
                 label: function (item) { return item.dataset.label + ': ' + item.parsed.y + ' ' + unit; }
               }
             }
           },
-          scales: { y: { beginAtZero: false } }
+          scales: {
+            x: {
+              grid: { color: grid, drawBorder: false },
+              ticks: { color: ink, maxRotation: 0, autoSkipPadding: 12 }
+            },
+            y: {
+              beginAtZero: false,
+              grid: { color: grid, drawBorder: false },
+              ticks: { color: ink }
+            }
+          }
         },
         plugins: [marks]
       });
