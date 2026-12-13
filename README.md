@@ -86,6 +86,8 @@ Set-Location android
 
 The [runbook](docs/runbook.md) holds the checklist of the two-phone workflow, the result of the acceptance run of this repository, the troubles of a normal LAN and the two languages of the app.
 
+The steps that need two physical phones and the real network of a home, among them the camera that reads the code of the pairing, are in [the manual test](docs/manual-test.md).
+
 The checks of the checklist are repeatable. The scenario of the backend is a test of the repository, the scenario of the phone is a test of the repository, and the harness of the run puts the two together:
 
 ```powershell

@@ -6,6 +6,8 @@ the contract, the dashboard and the backup. This runbook holds
 
 - the checklist of the two-phone workflow and the result of the acceptance run
   of this repository,
+- the test with two physical phones and the real network of a home, which a
+  human does, in [the manual test](manual-test.md),
 - the troubles that a normal LAN causes and what to do about them,
 - the two languages of the app.
 

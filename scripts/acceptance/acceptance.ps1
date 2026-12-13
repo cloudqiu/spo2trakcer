@@ -346,8 +346,11 @@ function Render-Qr {
     [IO.File]::WriteAllText($payloadFile, ($Payload | ConvertTo-Json -Compress))
     # The tool of the run reads the payload of the contract from its input, so
     # the JSON of the code reaches it as it is.
-    Get-Content -Raw $payloadFile |
-        & node (Join-Path $Tools 'node_modules\qrcode\bin\qrcode') -o $image | Write-Host
+    # The payload reaches the tool through the file itself, so the QR carries
+    # the payload of the contract and nothing else.
+    $tool = Join-Path $Tools 'node_modules\qrcode\bin\qrcode'
+    $command = 'node "' + $tool + '" -o "' + $image + '" < "' + $payloadFile + '"'
+    & cmd /c $command | Write-Host
     if (-not (Test-Path $image)) {
         throw "The QR code of $Name was not rendered."
     }
