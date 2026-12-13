@@ -496,6 +496,46 @@ button:active {
   max-width: 100%;
 }
 
+/* The page that pairs a phone. */
+
+.pairing {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.5rem 2rem;
+  align-items: flex-start;
+  margin: 1rem 0 1.5rem;
+}
+
+.pairing-qr {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 18rem;
+  padding: 1rem;
+  /* A QR code needs dark modules on a light ground, in every theme. */
+  background: #ffffff;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-small);
+}
+
+.pairing-qr svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.pairing .facts {
+  flex: 1 1 18rem;
+  margin: 0;
+}
+
+.fingerprint {
+  font-family: ui-monospace, "Cascadia Mono", Consolas, "Courier New", monospace;
+  font-size: 0.85rem;
+  word-break: break-all;
+}
+
 /* The sign-in page stands on its own. */
 
 .sign-in {

@@ -14,15 +14,18 @@ use axum::http::{header, HeaderMap, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::Router;
-use chrono::{DateTime, Duration, LocalResult, NaiveDate, NaiveDateTime, TimeZone, Utc};
+use chrono::{
+    DateTime, Duration, LocalResult, NaiveDate, NaiveDateTime, SecondsFormat, TimeZone, Utc,
+};
 use chrono_tz::{OffsetComponents, Tz};
 use serde::Deserialize;
 use uuid::Uuid;
 
 use crate::adapters::http::admin::{self, AdminSession};
-use crate::adapters::http::{problem, ApiState};
+use crate::adapters::http::{pairing_failure, problem, ApiState};
 use crate::application::auth;
 use crate::application::ingestion::MeasurementRequest;
+use crate::application::pairing::Pairing;
 use crate::application::review::{
     parse_version_token, CheckpointView, Review, ReviewError, Reviewer, SelectionRequest,
     SelectionView,
@@ -50,6 +53,12 @@ const ALL_CHECKPOINTS: &str = "all";
 /// internet connection.
 const CHART_BUNDLE: &str = include_str!("../../../static/chart.umd.js");
 
+/// The encoder of the QR codes of the dashboard.
+///
+/// The bundle ships with the backend, so the code of a pairing can be drawn on a
+/// network without an internet connection.
+const QRCODE_BUNDLE: &str = include_str!("../../../static/qrcode.js");
+
 /// Builds the router of the dashboard.
 pub fn router(state: ApiState) -> Router {
     Router::new()
@@ -64,8 +73,10 @@ pub fn router(state: ApiState) -> Router {
             get(discard_page).post(discard),
         )
         .route("/trends", get(trends_page))
+        .route("/pairing", get(pairing_page))
         .route("/dashboard.css", get(stylesheet))
         .route("/chart.umd.js", get(chart_bundle))
+        .route("/qrcode.js", get(qrcode_bundle))
         .fallback(unknown_page)
         .with_state(state)
 }
@@ -257,6 +268,21 @@ struct ErrorPage {
     operator: String,
     form_token: String,
     message: String,
+}
+
+/// The page that pairs a phone with the backend.
+#[derive(Template)]
+#[template(path = "pairing.html")]
+struct PairingPage {
+    title: &'static str,
+    signed_in: bool,
+    operator: String,
+    form_token: String,
+    endpoint: String,
+    fingerprint: String,
+    expires_at: String,
+    /// The payload of the contract, as the phone reads it.
+    payload: String,
 }
 
 /// The page with the trends of the checkpoints.
@@ -818,6 +844,70 @@ async fn trends_page(
     html(model)
 }
 
+/// The page that hands a pairing code to a phone.
+///
+/// The code is short-lived and can be used once, so the page issues a fresh one
+/// every time it is opened.
+async fn pairing_page(State(state): State<ApiState>, headers: HeaderMap) -> Response {
+    let session = match admin::session_of(&state, &headers).await {
+        Ok(session) => session,
+        Err(refusal) if refusal.status() == StatusCode::UNAUTHORIZED => {
+            return redirect(StatusCode::SEE_OTHER, "/dashboard/sign-in")
+        }
+        Err(refusal) => return refusal,
+    };
+
+    let pairing = Pairing::new(state.devices.clone());
+    let qr = match pairing
+        .issue_code(
+            state.endpoint.clone(),
+            state.server_key_sha256.clone(),
+            state.clock.now(),
+        )
+        .await
+    {
+        Ok(qr) => qr,
+        Err(failure) => return pairing_failure(failure),
+    };
+
+    // The payload of the page is the payload of the contract, so the phone reads
+    // the very same code as the one the versioned API hands out.
+    let payload = admin::PairingQrBody {
+        version: qr.version(),
+        endpoint: qr.endpoint().to_string(),
+        server_key_sha256: qr.server_key_sha256().to_string(),
+        pairing_code: qr.pairing_code().to_string(),
+        expires_at: qr.expires_at().to_rfc3339_opts(SecondsFormat::Millis, true),
+    };
+    let payload = serde_json::to_string(&payload).unwrap_or_default();
+
+    let operator = operator_label(&state, &session).await;
+    let model = PairingPage {
+        title: "Pair a phone",
+        signed_in: true,
+        operator,
+        form_token: session.form_token.clone(),
+        endpoint: qr.endpoint().to_string(),
+        fingerprint: qr.server_key_sha256().to_string(),
+        expires_at: format_moment(qr.expires_at()),
+        payload: safe_json(&payload),
+    };
+    html(model)
+}
+
+/// The QR encoder of the dashboard.
+async fn qrcode_bundle() -> Response {
+    let mut response = (StatusCode::OK, QRCODE_BUNDLE).into_response();
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        "text/javascript; charset=utf-8".parse().unwrap(),
+    );
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
+    response
+}
+
 /// The chart library of the dashboard.
 async fn chart_bundle() -> Response {
     let mut response = (StatusCode::OK, CHART_BUNDLE).into_response();
@@ -965,6 +1055,13 @@ fn describe(outcome: &CheckpointOutcome) -> (String, String, String, String, Str
     }
 }
 
+/// The JSON of a payload, safe to put into a script block of a page.
+///
+/// A "<" would end the script block, so it travels as an escape.
+fn safe_json(json: &str) -> String {
+    json.replace('<', "\\u003c")
+}
+
 /// The data of the graphs, as the page carries it.
 fn chart_data(series: &[TrendSeries], labels: &[String], dates: &[String]) -> String {
     let mut parts = Vec::with_capacity(series.len());
@@ -981,8 +1078,7 @@ fn chart_data(series: &[TrendSeries], labels: &[String], dates: &[String]) -> St
         "dates": dates,
         "series": parts,
     });
-    // A "<" would end the script block of the page, so it travels as an escape.
-    chart.to_string().replace('<', "\\u003c")
+    safe_json(&chart.to_string())
 }
 
 /// The page of a path that has no page.

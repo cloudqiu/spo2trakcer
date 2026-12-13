@@ -761,3 +761,158 @@ async fn the_operator_signs_out_again() {
     let (status, _) = page(&app, &cookie, "/dashboard/review").await;
     assert_eq!(status, StatusCode::SEE_OTHER, "the session is over");
 }
+
+/// Reads the payload of the pairing code out of the page.
+fn pairing_payload(html: &str) -> serde_json::Value {
+    let marker = "<script type=\"application/json\" id=\"pairing-payload\">";
+    let start = html
+        .find(marker)
+        .unwrap_or_else(|| panic!("the page carries the payload"))
+        + marker.len();
+    let end = start
+        + html[start..]
+            .find("</script>")
+            .unwrap_or_else(|| panic!("the payload of the page ends"));
+    serde_json::from_str(&html[start..end]).expect("the payload of the page is JSON")
+}
+
+#[tokio::test]
+async fn the_pairing_page_hands_the_payload_of_the_contract_to_a_phone() {
+    let (app, _) = harness().await;
+    let cookie = dashboard_sign_in(&app).await;
+
+    let (status, body) = page(&app, &cookie, "/dashboard/pairing").await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        body.contains("/dashboard/qrcode.js"),
+        "the page draws the code with the encoder of the backend"
+    );
+    assert!(
+        body.contains("https://192.168.1.42:8443/api/v1"),
+        "the page names the address of the backend"
+    );
+    assert!(body.contains(FINGERPRINT), "the page names the fingerprint");
+
+    let payload = pairing_payload(&body);
+    assert_eq!(payload["version"], 1, "the payload names its version");
+    assert_eq!(
+        payload["endpoint"], "https://192.168.1.42:8443/api/v1",
+        "the payload names the address of the backend"
+    );
+    assert_eq!(
+        payload["server_key_sha256"], FINGERPRINT,
+        "the payload names the fingerprint of the key"
+    );
+    let code = payload["pairing_code"]
+        .as_str()
+        .expect("the payload carries a code");
+    assert!(
+        code.len() >= 22,
+        "the code has the length the domain accepts"
+    );
+    assert!(
+        payload["expires_at"]
+            .as_str()
+            .expect("a moment")
+            .ends_with('Z'),
+        "the payload carries the moment the code expires"
+    );
+}
+
+#[tokio::test]
+async fn a_phone_claims_the_code_of_the_pairing_page() {
+    let (app, _) = harness().await;
+    let cookie = dashboard_sign_in(&app).await;
+
+    let (_, body) = page(&app, &cookie, "/dashboard/pairing").await;
+    let payload = pairing_payload(&body);
+    let code = payload["pairing_code"].as_str().expect("a pairing code");
+
+    let response = app
+        .clone()
+        .oneshot(
+            Request::post("/api/v1/pairing/claims")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(format!(
+                    r#"{{"pairing_code":"{code}","device_label":"Caregiver phone"}}"#
+                )))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let body = to_bytes(response.into_body(), 4096).await.unwrap();
+    let enrollment = serde_json::from_slice::<serde_json::Value>(&body).unwrap();
+    assert!(
+        enrollment["upload_token"].as_str().is_some(),
+        "the phone holds a credential after the claim"
+    );
+}
+
+#[tokio::test]
+async fn every_opening_of_the_pairing_page_hands_a_new_code() {
+    let (app, _) = harness().await;
+    let cookie = dashboard_sign_in(&app).await;
+
+    let (_, first) = page(&app, &cookie, "/dashboard/pairing").await;
+    let (_, second) = page(&app, &cookie, "/dashboard/pairing").await;
+
+    assert_ne!(
+        pairing_payload(&first)["pairing_code"],
+        pairing_payload(&second)["pairing_code"],
+        "the codes of two pages are not the same"
+    );
+}
+
+#[tokio::test]
+async fn the_pairing_page_needs_a_signed_in_operator() {
+    let (app, _) = harness().await;
+
+    let response = app
+        .clone()
+        .oneshot(
+            Request::get("/dashboard/pairing")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert_eq!(
+        response
+            .headers()
+            .get(header::LOCATION)
+            .and_then(|value| value.to_str().ok()),
+        Some("/dashboard/sign-in")
+    );
+}
+
+#[tokio::test]
+async fn the_encoder_of_the_qr_codes_ships_with_the_backend() {
+    let (app, _) = harness().await;
+
+    let response = app
+        .clone()
+        .oneshot(
+            Request::get("/dashboard/qrcode.js")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok()),
+        Some("text/javascript; charset=utf-8")
+    );
+    let body = to_bytes(response.into_body(), 200_000).await.unwrap();
+    let body = String::from_utf8(body.to_vec()).expect("the bundle is text");
+    assert!(body.contains("createSvgTag"), "the bundle draws a QR code");
+}

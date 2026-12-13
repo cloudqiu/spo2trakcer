@@ -79,9 +79,10 @@ A fresh setup starts with an empty database and an app that was never paired.
    Linux, which holds the published port of the container.
 
 4. **Issue a pairing code for every phone.** The operator signs in at
-   `https://<the address of the LAN>:8443/dashboard/sign-in` and asks the service
-   for a code. The service answers with the payload of the contract, and the
-   operator shows that payload as a QR code:
+   `https://<the address of the LAN>:8443/dashboard/sign-in` and opens
+   `/dashboard/pairing`, which draws the payload of the contract as a QR code.
+   The script below asks the service for the same payload, for a run with
+   several phones at once:
 
    ```powershell
    $session = New-Object Microsoft.PowerShell.Commands.WebRequestSession

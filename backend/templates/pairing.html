@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+
+{% block content %}
+<section aria-labelledby="pairing-heading">
+  <h2 id="pairing-heading">Pair a phone</h2>
+  <p>
+    The phone reads this code under "Pair with the backend" in its settings. The code holds
+    for five minutes and can be used once, so give a new code when the phone is ready.
+  </p>
+
+  <div class="pairing">
+    <div class="pairing-qr" id="pairing-qr">
+      <noscript>
+        The QR code needs a script to draw it. The phone can only read a code that is
+        drawn, so open the page in a browser that runs scripts.
+      </noscript>
+    </div>
+    <dl class="facts">
+      <div>
+        <dt>Address of the backend</dt>
+        <dd>{{ endpoint }}</dd>
+      </div>
+      <div>
+        <dt>Fingerprint of the key</dt>
+        <dd class="fingerprint">{{ fingerprint }}</dd>
+      </div>
+      <div>
+        <dt>The code expires at</dt>
+        <dd>{{ expires_at }}</dd>
+      </div>
+    </dl>
+  </div>
+
+  <p><a class="button-link" href="/dashboard/pairing">Give me a new code</a></p>
+</section>
+
+<script type="application/json" id="pairing-payload">{{ payload|safe }}</script>
+<script src="/dashboard/qrcode.js"></script>
+<script>
+  (function () {
+    var payload = document.getElementById('pairing-payload').textContent;
+    var target = document.getElementById('pairing-qr');
+    if (!target || typeof qrcode === 'undefined') {
+      return;
+    }
+    var qr = qrcode(0, 'M');
+    qr.addData(payload);
+    qr.make();
+    target.innerHTML = qr.createSvgTag({
+      cellSize: 6,
+      margin: 2,
+      alt: { text: 'The pairing code of the backend' }
+    });
+  })();
+</script>
+{% endblock %}

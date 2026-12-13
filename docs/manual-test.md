@@ -131,6 +131,14 @@ This is the step the automated run could not do.
 
 ### 2.1 Issue a code and draw it
 
+The dashboard has the page for it: open
+`https://<the address of the LAN>:8443/dashboard/pairing` after signing in,
+and the page draws the code of the contract as a QR code. It hands out a new
+code every time it is opened, so open it when the phone is ready.
+
+For two phones at once, the script writes the codes and their QR codes into a
+directory:
+
 ```powershell
 cd C:\Users\zhenz\Documents\src\spo2trakcer
 .\scripts\pairing-code.ps1 -Count 2

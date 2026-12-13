@@ -67,7 +67,9 @@ The app speaks English and Simplified Chinese. Settings has a language section w
 
 ## Pairing a phone
 
-The phone talks to the backend over the LAN, so it has to be paired with it first. The operator opens the dashboard, issues a pairing code and shows it as a QR code. The phone reads that code under "Pair with the backend" in Settings.
+The phone talks to the backend over the LAN, so it has to be paired with it first. The operator opens "Pair a phone" in the dashboard (`/dashboard/pairing`), which hands out a code and draws it as a QR code. The phone reads that code under "Pair with the backend" in Settings.
+
+The page draws the payload of the contract itself, so the phone reads the very same code as the versioned API hands out. A code holds for five minutes and can be used once, and the page hands out a new one every time it is opened. For a run with several phones at once, `scripts/pairing-code.ps1` writes the codes and their QR codes into a directory.
 
 The camera of the phone needs the permission to scan the code. The model of the scanner is part of the app, so a code is read without a download and without a connection to the internet.
 
@@ -270,6 +272,7 @@ The dashboard is the operator's side of the review. It is a set of pages that th
 | `GET /dashboard/review` | The checkpoints that wait for a decision, with a range of tracking dates. |
 | `GET /dashboard/review/{checkpoint_record_id}` | One checkpoint with its candidates, its decisions and its three actions. |
 | `GET /dashboard/review/{checkpoint_record_id}/discard` | The confirmation of a discard, before anything is written. |
+| `GET /dashboard/pairing` | The pairing code of the contract, drawn as a QR code for a phone. |
 | `POST /dashboard/sign-in` | The sign-in form. |
 
 The candidate table puts the readings side by side: the source of each reading, its saturation and heart rate, the moment it was measured in the time zone it was entered with, the moment the backend received it and the revision number. A reading that arrived after the last decision is marked, so the reviewer sees why the checkpoint asked again.
@@ -301,6 +304,8 @@ The dashboard shows the trend of the checkpoints with `GET /dashboard/trends?fro
 The outcome of a checkpoint comes from the same derivation the review uses, so the graphs and the review always answer the same about a checkpoint. A reading that a phone sent and a replacement that the operator entered are both values of the trend. A day whose checkpoint waits for a decision breaks the line and is marked under the day. A discarded checkpoint is a gap as well and is left out of the graphs, but it stays in the table with its state.
 
 The graphs are drawn by Chart.js 4.6.3, which ships with the backend in `backend/static/chart.umd.js` under the MIT license; the license texts are in `backend/static/CHARTJS-LICENSE.txt`. The page asks for nothing from the internet, so the graphs work on a network without one. The filter is a plain form that the backend answers, so it works without a script as well.
+
+The QR code of the pairing page is drawn by QR Code Generator 2.0.4, which ships with the backend in `backend/static/qrcode.js` under the MIT license; its license text is in `backend/static/QRCODE-GENERATOR-LICENSE.txt`.
 
 ```powershell
 cargo test --test trends_api
