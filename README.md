@@ -252,6 +252,8 @@ The client of the authority is [lego](https://github.com/go-acme/lego), which th
 
     pwsh -NoProfile -File scripts\renew-certificate.ps1 -Proxy http://127.0.0.1:7897
 
+The service is published on the port of the listener and on 443, so a browser that is given the name alone reaches it. On the machine that runs the container the name is also put into the `hosts` file, as `127.0.0.1 spo2-tracker.duckdns.org`: the host cannot reach its own published address of the network, and there the name would otherwise leave through the tunnel of a proxy.
+
 The record of DuckDNS has to carry the address of the local network, because that is where the name resolves. `.\scripts\update-duckdns.ps1` sends the detected address, and the start script runs it on every start while `certs/duckdns.token` is there, so a name follows DHCP like the address itself. Behind a proxy `HTTPS_PROXY` has to name it, because duckdns.org is not reachable directly from such a machine.
 
 The name appears in the public logs of the certificate authority, and it resolves to an address of the private network, so the service stays unreachable from the internet.
@@ -268,11 +270,11 @@ On a Linux host the container runs as the user `10001`, so the `data` directory 
 
 ### The firewall of the host
 
-The port of the service has to be open for the phones on the network. On Windows the firewall of the system and the firewall of the virtual machine of Docker Desktop both block the traffic that comes from the network by default, so the port is opened with two commands in a PowerShell that runs as administrator:
+The ports of the service have to be open for the phones on the network: the port of the listener, and 443 for a browser that is given the name alone. On Windows the firewall of the system and the firewall of the virtual machine of Docker Desktop both block the traffic that comes from the network by default, so the ports are opened with two commands in a PowerShell that runs as administrator:
 
 ```powershell
-New-NetFirewallRule -DisplayName 'SpO2 tracker backend' -Direction Inbound -Action Allow -Protocol TCP -LocalPort 8443 -Profile Any
-New-NetFirewallHyperVRule -DisplayName 'SpO2 tracker backend' -VMCreatorId '{40E0AC32-46A5-438A-A0B2-2B479E8F2E90}' -Direction Inbound -Action Allow -Protocol TCP -LocalPorts 8443
+New-NetFirewallRule -DisplayName 'SpO2 tracker backend' -Direction Inbound -Action Allow -Protocol TCP -LocalPort 443,8443 -Profile Any
+New-NetFirewallHyperVRule -DisplayName 'SpO2 tracker backend' -VMCreatorId '{40E0AC32-46A5-438A-A0B2-2B479E8F2E90}' -Direction Inbound -Action Allow -Protocol TCP -LocalPorts 443,8443
 ```
 
 The first command opens the port in the firewall of the system and the second one in the firewall of the virtual machine of the Windows Subsystem for Linux, which holds the published port. When the second command is refused, the whole virtual machine can be opened instead, which is wider than the port alone:
@@ -281,7 +283,7 @@ The first command opens the port in the firewall of the system and the second on
 Set-NetFirewallHyperVVMSetting -Name '{40E0AC32-46A5-438A-A0B2-2B479E8F2E90}' -DefaultInboundAction Allow
 ```
 
-On a Linux host the port is opened with `sudo ufw allow 8443/tcp`.
+On a Linux host the ports are opened with `sudo ufw allow 8443/tcp` and `sudo ufw allow 443/tcp`.
 
 ## Reading upload
 

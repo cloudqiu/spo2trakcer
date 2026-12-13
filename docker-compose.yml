@@ -16,6 +16,10 @@ services:
     # address in the QR code names the port a phone can reach.
     ports:
       - "${SPO2_PORT:-8443}:${SPO2_PORT:-8443}"
+      # The certificate carries a public name, so the standard port of HTTPS is served as
+      # well: a browser that is given the name alone reaches the same service. The address
+      # of the QR code keeps the port of the listener.
+      - "443:${SPO2_PORT:-8443}"
 
     environment:
       SPO2_BIND_ADDRESS: "0.0.0.0:${SPO2_PORT:-8443}"
